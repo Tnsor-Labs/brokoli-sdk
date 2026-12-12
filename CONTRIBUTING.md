@@ -68,3 +68,9 @@ publish):
    --notes-file ...`) — release notes are written by hand from the
    CHANGELOG entry, same as `v0.3.0`/`v0.4.0`; this step is **not**
    automated by the workflow.
+
+## Code of Conduct
+
+This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Please
+read it before contributing; it covers our community standards and how to
+report a concern to the maintainers.
