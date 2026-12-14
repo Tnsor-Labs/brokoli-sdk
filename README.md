@@ -711,3 +711,8 @@ pinned core backend for this suite on every change.
 ## License
 
 Apache 2.0
+
+## Code of Conduct
+
+Please read our [Code of Conduct](CODE_OF_CONDUCT.md), which describes our
+community standards and how to report a concern.
