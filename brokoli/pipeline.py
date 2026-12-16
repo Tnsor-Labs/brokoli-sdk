@@ -1292,6 +1292,42 @@ class _TaskWrapper:
             return self._interface_override
         return inferred.node_interface
 
+    def _build_config(self) -> dict[str, Any]:
+        """The code node's config for this task.
+
+        A ``package="bundle"`` task (ADR-031) carries a ``task_bundle``
+        reference and attaches the archive to the pipeline for upload; every
+        other mode carries an inline wrapper ``script``. Shared by
+        :meth:`__call__` and :meth:`expand` so a bundled task keeps its bundle
+        whichever way it is mapped (#127).
+        """
+        if self._package == "bundle":
+            import brokoli.taskbundle as taskbundle
+
+            bundle = taskbundle.package_task_project(self._func, self._name)
+            self._pipeline._attach_bundle(bundle)
+            return {
+                "language": "python",
+                "task_bundle": {
+                    "digest": bundle.digest,
+                    "format": taskbundle.FORMAT,
+                },
+                **self._config,
+            }
+        func_source, package_meta = _package_task_source(self._func, self._package)
+        call_script = TASK_WRAPPER_TEMPLATE.format(
+            func_source=func_source,
+            func_name=self._func.__name__,
+        )
+        config: dict[str, Any] = {
+            "language": "python",
+            "script": call_script,
+            **self._config,
+        }
+        if package_meta is not None:
+            config["package"] = package_meta
+        return config
+
     def __call__(
         self, *inputs: NodeRef, node_key: Optional[str] = None, map: "Optional[Map]" = None
     ) -> NodeRef:
@@ -1305,40 +1341,7 @@ class _TaskWrapper:
             return self._auto_ref
         _validate_wrapper_inputs(self._pipeline, inputs)
 
-        if self._package == "bundle":
-            # ADR-031: package the task's project and reference it by
-            # digest. The node config carries the task_bundle object in
-            # place of script (mutually exclusive on the server); the
-            # archive rides sideband on the Pipeline and is uploaded by
-            # the deployer before the pipeline is created/updated.
-            import brokoli.taskbundle as taskbundle
-
-            bundle = taskbundle.package_task_project(self._func, self._name)
-            self._pipeline._attach_bundle(bundle)
-            config: dict[str, Any] = {
-                "language": "python",
-                "task_bundle": {
-                    "digest": bundle.digest,
-                    "format": taskbundle.FORMAT,
-                },
-                **self._config,
-            }
-        else:
-            func_source, package_meta = _package_task_source(self._func, self._package)
-
-            call_script = TASK_WRAPPER_TEMPLATE.format(
-                func_source=func_source,
-                func_name=self._func.__name__,
-            )
-
-            config = {
-                "language": "python",
-                "script": call_script,
-                **self._config,
-            }
-            if package_meta is not None:
-                config["package"] = package_meta
-
+        config = self._build_config()
         map_refs = prepare_map(self._pipeline, config, map)
         node_id = self._pipeline._allocate_node_id(
             self._name, self._node_key if node_key is None else node_key
@@ -1370,20 +1373,20 @@ class _TaskWrapper:
     def expand(
         self,
         key: Optional[str | Callable] = None,
-        node_key: Optional[str | "CollectionRef"] = None,
+        node_key: Optional[str | "NodeRef"] = None,
         *,
         max_items: Optional[int] = None,
         max_parallel: Optional[int] = None,
         on_item_failure: Optional[str] = None,
-        **kwargs: "CollectionRef",
+        **kwargs: "NodeRef",
     ) -> "CollectionRef":
-        """Run this task once per item of an upstream collection, as one
-        IR node with a ``map`` block (ADR-050): the same thing as calling
-        the task with ``map=Map(over={param: collection, ...})``.
+        """Run this task once per row of an upstream node, as one IR node
+        with a ``map`` block (ADR-050): the same thing as calling the task
+        with ``map=Map(over={param: node, ...})``, bundle and all.
 
         ``parsed = parse.expand(file=files)`` runs ``parse`` once per row
         of ``files``; each run's ``rows`` holds that one row. Several
-        keyword collections are zipped item by item.
+        keyword inputs are zipped item by item.
 
         Args:
             key: The item column whose value identifies each item (see
@@ -1391,12 +1394,14 @@ class _TaskWrapper:
                 compatibility and ignored, with a ``DeprecationWarning``:
                 the server never ran it.
             node_key: Logical node identity when passed a string. For
-                backward compatibility, a CollectionRef passed here is
+                backward compatibility, a :class:`NodeRef` passed here is
                 treated as the expansion input named ``node_key``.
             max_items, max_parallel, on_item_failure: As on
                 :class:`brokoli.Map`.
-            **kwargs: Maps a task parameter name to the upstream
-                :class:`CollectionRef` driving expansion over it.
+            **kwargs: Maps a task parameter name to the upstream node whose
+                rows drive expansion over it. Any :class:`NodeRef` works,
+                for example a :class:`DatasetRef` from ``source_db`` /
+                ``source_api``; it need not be a :class:`CollectionRef`.
 
         Returns:
             A :class:`CollectionRef` of the per-item outputs, which the
@@ -1410,7 +1415,7 @@ class _TaskWrapper:
         import warnings
 
         logical_node_key: Optional[str]
-        if isinstance(node_key, CollectionRef):
+        if isinstance(node_key, NodeRef):
             kwargs["node_key"] = node_key
             logical_node_key = None
         else:
@@ -1419,18 +1424,14 @@ class _TaskWrapper:
         if not kwargs:
             raise ValueError(
                 "expand() requires at least one keyword mapping a task "
-                "parameter to a CollectionRef, e.g. .expand(file=files)"
+                "parameter to an upstream node, e.g. .expand(file=files)"
             )
         for param, ref in kwargs.items():
-            if not isinstance(ref, CollectionRef):
+            if not isinstance(ref, NodeRef):
                 raise TypeError(
-                    f"expand({param}=...): expected a CollectionRef (the "
-                    f"dynamic collection driving expansion), got "
-                    f"{type(ref).__name__}. CollectionRef isn't produced "
-                    "by any built-in source yet -- construct one "
-                    "directly, e.g. CollectionRef(some_ref.node_id, "
-                    "pipeline), when prototyping IR shape ahead of "
-                    "backend support."
+                    f"expand({param}=...): expected an upstream node whose rows are "
+                    f"the items (e.g. a DatasetRef from source_db/source_api, or any "
+                    f"NodeRef), got {type(ref).__name__}"
                 )
         self._pipeline._validate_refs(list(kwargs.values()))
 
@@ -1453,18 +1454,7 @@ class _TaskWrapper:
             on_item_failure=on_item_failure,
         )
 
-        func_source, package_meta = _package_task_source(self._func, self._package)
-        call_script = TASK_WRAPPER_TEMPLATE.format(
-            func_source=func_source,
-            func_name=self._func.__name__,
-        )
-        config: dict[str, Any] = {
-            "language": "python",
-            "script": call_script,
-            **self._config,
-        }
-        if package_meta is not None:
-            config["package"] = package_meta
+        config = self._build_config()
         map_refs = prepare_map(self._pipeline, config, spec)
 
         node_id = self._pipeline._allocate_node_id(

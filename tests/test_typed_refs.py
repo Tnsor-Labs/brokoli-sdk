@@ -221,16 +221,35 @@ class TestExpand:
             with pytest.raises(ValueError):
                 parse.expand()
 
-    def test_expand_rejects_non_collection_ref(self):
+    def test_expand_accepts_any_node_ref(self):
+        # #127: expand() used to accept only a CollectionRef, which no
+        # built-in source returns, so the natural expand(x=source_db(...))
+        # raised TypeError. A map runs over any upstream node's rows, so any
+        # NodeRef (here a DatasetRef from source_db) is now accepted and
+        # compiled into the same map block Map(over=...) builds.
         with Pipeline("test") as p:
-            not_a_collection = source_db("S", query="SELECT 1", conn_id="pg")
+            rows = source_db("S", query="SELECT 1", conn_id="pg")
+            assert isinstance(rows, DatasetRef)
+
+            @task("Parse")
+            def parse(rows):
+                return rows
+
+            out = parse.expand(file=rows)
+
+        node = next(n for n in p.to_json()["nodes"] if n["id"] == out.node_id)
+        assert node["config"]["map"] == {"over": {"file": rows.node_id}}
+        assert any(e["from"] == rows.node_id and e["to"] == out.node_id for e in p.to_json()["edges"])
+
+    def test_expand_rejects_non_node_ref(self):
+        with Pipeline("test") as p:
 
             @task("Parse")
             def parse(rows):
                 return rows
 
             with pytest.raises(TypeError):
-                parse.expand(file=not_a_collection)
+                parse.expand(file=["not", "a", "ref"])
 
     def test_expand_validates_via_validate_pipeline(self):
         with Pipeline("test") as p:
