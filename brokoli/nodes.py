@@ -993,14 +993,17 @@ def sink_file(
     conn_id: Any = UNSET,
     pool: Any = UNSET,
 ) -> NodeRef:
-    """File sink -- write data to CSV, JSON, Parquet, etc.
+    """File sink -- write data to a file as CSV, JSON or SQL.
+
+    ``format`` is one of ``"csv"``, ``"json"`` or ``"sql"`` (the server has
+    no Parquet sink); anything else is coerced to ``"json"``.
 
     Example::
 
         with Pipeline("Export") as p:
             data = source_db("Extract", query="SELECT * FROM reports")
-            sink_file("Save report", input=data, path="/output/report.parquet",
-                      format="parquet", compress="snappy")
+            sink_file("Save report", input=data, path="/output/report.json",
+                      format="json")
     """
     optional: dict = {"compress": compress, "conn_id": conn_id}
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)

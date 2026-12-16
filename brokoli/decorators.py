@@ -131,8 +131,10 @@ def task(
     no way to run a Python callable after a node, so they would never fire.
     For post-run notifications use the pipeline's own lifecycle hooks,
     ``Pipeline(on_start=..., on_success=..., on_failure=...)``, which take a
-    webhook URL the server calls. (``on_failure="skip"`` reaches the node
-    config unchanged.)
+    webhook URL the server calls. ``on_failure="skip"`` is accepted and
+    written to the node config, but the server currently acts on
+    ``on_failure`` only for ``quality_check`` nodes, so on a task it has no
+    effect: a failing task still fails the run.
     """
     # on_success, and a callable on_failure, have no server-side mechanism:
     # the engine cannot run a Python callable after a node, so these were
