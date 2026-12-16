@@ -195,6 +195,61 @@ class TestTaskReturnValue:
             self._run(build)
 
 
+class TestTaskLifecycleHooks:
+    """brokoli-sdk#126: @task(on_success=...) and a callable on_failure have no
+    server-side mechanism, so they were accepted and silently discarded. They
+    are now refused at decoration time, pointing at the pipeline lifecycle
+    hooks that do fire. on_failure="skip" still reaches the node config."""
+
+    def test_on_success_is_refused(self):
+        def after(ctx):
+            return None
+
+        with Pipeline("t", pipeline_id="t"):
+            with pytest.raises(PipelineError, match="on_success.*not honoured"):
+
+                @task("A", on_success=after)
+                def a(rows):
+                    return rows
+
+    def test_callable_on_failure_is_refused(self):
+        def after(ctx):
+            return None
+
+        with Pipeline("t", pipeline_id="t"):
+            with pytest.raises(PipelineError, match="on_failure.*not honoured"):
+
+                @task("B", on_failure=after)
+                def b(rows):
+                    return rows
+
+    def test_on_failure_skip_still_reaches_config(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("S", query="SELECT 1", conn_id="pg")
+
+            @task("C", on_failure="skip")
+            def c(rows):
+                return rows
+
+            c(src)
+
+        cfg = next(n for n in p.to_json()["nodes"] if n["name"] == "C")["config"]
+        assert cfg["on_failure"] == "skip"
+
+    def test_plain_task_has_no_lifecycle_config(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("S", query="SELECT 1", conn_id="pg")
+
+            @task("D")
+            def d(rows):
+                return rows
+
+            d(src)
+
+        cfg = next(n for n in p.to_json()["nodes"] if n["name"] == "D")["config"]
+        assert "on_failure" not in cfg
+
+
 class TestTaskResult:
     def test_basic(self):
         r = TaskResult(data=[{"a": 1}, {"a": 2}])
