@@ -137,17 +137,44 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
             print(f"#WARNING: {{w}}", file=sys.stderr)
         for e in getattr(_task_result, 'errors', []):
             print(f"#ERROR: {{e}}", file=sys.stderr)
-    elif isinstance(_task_result, list):
-        if _task_result and isinstance(_task_result[0], dict):
-            output_data = {{"columns": list(_task_result[0].keys()), "rows": _task_result}}
-        else:
-            output_data = {{"columns": columns, "rows": _task_result if isinstance(_task_result, list) else rows}}
-    elif hasattr(_task_result, 'to_dict'):
-        output_data = {{"columns": list(_task_result.columns), "rows": _task_result.to_dict("records")}}
     elif _task_result is None:
+        # Documented passthrough: the task changed rows in place or has
+        # nothing new to emit, so the node's input becomes its output.
         output_data = {{"columns": columns, "rows": rows}}
+    elif hasattr(_task_result, 'to_dict') and hasattr(_task_result, 'columns'):
+        # A pandas-style DataFrame.
+        output_data = {{"columns": list(_task_result.columns), "rows": _task_result.to_dict("records")}}
+    elif isinstance(_task_result, dict) and "rows" in _task_result:
+        # The task built the code node's own {{"columns", "rows"}} output itself.
+        _bk_out_rows = _task_result.get("rows")
+        if not isinstance(_bk_out_rows, list):
+            raise TypeError(
+                "task returned a dict whose 'rows' is %s, not a list of row dicts"
+                % type(_bk_out_rows).__name__
+            )
+        output_data = {{
+            "columns": _task_result.get("columns")
+            or (list(_bk_out_rows[0].keys()) if _bk_out_rows else []),
+            "rows": _bk_out_rows,
+        }}
+    elif isinstance(_task_result, list):
+        if all(isinstance(_bk_r, dict) for _bk_r in _task_result):
+            output_data = {{
+                "columns": list(_task_result[0].keys()) if _task_result else columns,
+                "rows": _task_result,
+            }}
+        else:
+            raise TypeError(
+                "task returned a list whose items are not all row dicts; return a list "
+                "of dicts, a TaskResult, a DataFrame, a {{'columns': ..., 'rows': ...}} "
+                "dict, or None to pass the input through"
+            )
     else:
-        output_data = {{"columns": columns, "rows": _task_result if isinstance(_task_result, list) else rows}}
+        raise TypeError(
+            "task returned %s, which is not rows; return a list of dicts, a TaskResult, "
+            "a DataFrame, a {{'columns': ..., 'rows': ...}} dict, or None to pass the "
+            "input through" % type(_task_result).__name__
+        )
 """)
 
 

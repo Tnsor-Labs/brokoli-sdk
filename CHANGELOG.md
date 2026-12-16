@@ -76,6 +76,17 @@ those are called out explicitly.
 
 ### Fixed
 
+- **A `@task` whose return value the wrapper cannot turn into rows now fails
+  the node instead of silently emitting its input.** The generated task
+  wrapper recognised a list of dicts, a `TaskResult`, a DataFrame and `None`
+  (passthrough); every other return, a plain `dict` or an `int` for example,
+  fell through to a branch that output the node's *input* rows, so a task that
+  built the wrong shape ran green and quietly dropped its real output. The
+  wrapper now raises a `TypeError` naming the type it got and the shapes it
+  accepts, and additionally accepts a `{"columns", "rows"}` dict as the code
+  node's own output. `None` still means passthrough, as documented.
+  (Tnsor-Labs/brokoli-sdk#122)
+
 - **`validate_pipeline` refuses an edge the server refuses: into a source,
   out of a sink.** A source-capable node (`source_*`, `dbt`, `migrate`, or a
   `@source`-decorated node) produces data from scratch, so it cannot receive
