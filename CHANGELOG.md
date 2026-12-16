@@ -76,6 +76,19 @@ those are called out explicitly.
 
 ### Fixed
 
+- **`validate_pipeline` refuses an edge the server refuses: into a source,
+  out of a sink.** A source-capable node (`source_*`, `dbt`, `migrate`, or a
+  `@source`-decorated node) produces data from scratch, so it cannot receive
+  an incoming edge; a `sink_*`, `notify` or `migrate` node is terminal, so it
+  cannot have an outgoing edge. Core rejects both during pipeline validation,
+  but the SDK compiled them without complaint, so `dbt(input=...)` or
+  `sink_db(...) >> notify(...)` passed `validate_pipeline` and failed only at
+  deploy. The check now mirrors core's `validateEdgeSemantics` and reports
+  with the server's message, allowing the one incoming edge a source may
+  have: the `map.over` edge that feeds a mapped node its items. The `dbt` and
+  `wait` docstring examples, which wired an edge into a source, are corrected.
+  (Tnsor-Labs/brokoli-sdk#129)
+
 - **`validate_pipeline` refuses a `sink_api` `body` that never references
   `{{rows}}`.** A body template with no `{{rows}}` placeholder drops every
   row of each batch, so core rejects it during pipeline validation. The SDK

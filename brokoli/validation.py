@@ -20,6 +20,14 @@ VALID_SOURCE_API_RESPONSES = {"dataset", "scalar", "artifact"}
 EXECUTION_PROFILE_VERSION = 1
 VALID_JOIN_COLLISION_POLICIES = {"error", "prefix", "alias"}
 
+# Node types the server refuses an outgoing edge from: a sink writes the
+# data out and a notify/migrate node is terminal, so none of them produces
+# anything a downstream node could consume (core engine/validate.go,
+# validateEdgeSemantics). This is a type set, matching the server's own
+# switch -- a decorator @sink (type "code") is deliberately not included,
+# exactly as the server leaves it out.
+_NO_OUTGOING_EDGE_TYPES = {"sink_file", "sink_db", "sink_api", "notify", "migrate"}
+
 
 class ValidationIssue:
     """A single validation issue."""
@@ -686,6 +694,28 @@ _NODE_VALIDATORS: dict[str, Callable[[str, dict[str, Any], ValidationResult], No
 }
 
 
+def _map_over_sources(config: dict[str, Any]) -> set[str]:
+    """Upstream node ids feeding a node's ``map`` block.
+
+    A mapped node runs once per item of an upstream collection, so it takes
+    exactly that collection's edge -- the one incoming edge a source-capable
+    node is allowed. Mirrors core's ``mapOverEdge``/``parseMapConfig``
+    (engine/expansion.go, engine/map_source.go): ``map.over`` is either a
+    single upstream node id or an object of parameter name to upstream node
+    id. The legacy ``expansion`` block carries no such exemption server-side,
+    so it is deliberately not consulted here.
+    """
+    block = config.get("map")
+    if not isinstance(block, dict):
+        return set()
+    over = block.get("over")
+    if isinstance(over, str):
+        return {over} if over else set()
+    if isinstance(over, dict):
+        return {value for value in over.values() if isinstance(value, str) and value}
+    return set()
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 
@@ -793,6 +823,38 @@ def validate_pipeline(
                 "inputs",
                 f"condition requires exactly 1 input, got {indegree_by_node[nid]}",
             )
+
+    # Edge direction, mirroring validateEdgeSemantics (engine/validate.go): a
+    # sink/notify/migrate node produces nothing, so it cannot have an outgoing
+    # edge; a source-capable node produces data from scratch, so it cannot
+    # receive an incoming edge -- except the single map-over edge that feeds a
+    # mapped node its items. The server answers "is this a source?" from the
+    # node's declared capabilities, which the SDK always populates, so the SDK
+    # does the same here rather than re-deriving it from the type.
+    caps_by_id = {n["id"]: n.get("capabilities") or [] for n in data["nodes"]}
+    config_by_id = {n["id"]: n.get("config", {}) for n in data["nodes"]}
+    for edge in data.get("edges", []):
+        from_id, to_id = edge["from"], edge["to"]
+        from_type = types_by_id.get(from_id)
+        if from_type in _NO_OUTGOING_EDGE_TYPES:
+            result.add_error(
+                names_by_id[from_id],
+                "edges",
+                f'Invalid connection: node "{names_by_id[from_id]}" (type {from_type}) '
+                "cannot have outgoing edges",
+            )
+        if (
+            to_id in caps_by_id
+            and "source" in caps_by_id[to_id]
+            and from_id not in _map_over_sources(config_by_id.get(to_id, {}))
+        ):
+            result.add_error(
+                names_by_id[to_id],
+                "edges",
+                f'Invalid connection: node "{names_by_id[to_id]}" (type {types_by_id[to_id]}) '
+                "cannot receive incoming edges",
+            )
+
     if len(node_ids) > 1:
         for nid in node_ids:
             if nid not in touched and types_by_id.get(nid) != "migrate":

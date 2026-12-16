@@ -1,16 +1,19 @@
 """
 Example 4: dbt Orchestration with Conditional Alerts
 ─────────────────────────────────────────────────────
-Extract raw events, run dbt models, check if results are valid,
-and notify the team on success or alert on failure.
+Run dbt models, check if results are valid, and notify the team on
+success or alert on failure.
 
-Showcases: source_db, dbt, condition_node, notify, branching.
+Showcases: dbt, condition_node, notify, branching.
+
+A dbt node reads from the warehouse itself, so it is a source: it takes
+no upstream input. The run starts at the dbt build.
 
 Run:
     brokoli deploy examples/04_dbt_with_alerts.py --server http://localhost:8080
 """
 
-from brokoli import Pipeline, condition_node, source_db, dbt, notify
+from brokoli import Pipeline, condition_node, dbt, notify
 
 
 with Pipeline(
@@ -19,12 +22,6 @@ with Pipeline(
     schedule="0 4 * * *",
     tags=["dbt", "analytics"],
 ) as p:
-
-    raw = source_db(
-        "Extract Raw Events",
-        query="SELECT COUNT(*) as cnt FROM raw.events WHERE date = CURRENT_DATE - 1",
-        conn_id="warehouse",
-    )
 
     models = dbt(
         "Build Models",
@@ -56,6 +53,5 @@ with Pipeline(
         channel="#data-alerts",
     )
 
-    raw >> models
     models_ok.when(success_alert)
     models_ok.otherwise(failure_alert)

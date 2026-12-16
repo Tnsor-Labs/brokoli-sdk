@@ -6,7 +6,9 @@ from brokoli import source_db, source_api, source_file
 from brokoli import transform, join, quality_check
 from brokoli import sink_db, sink_file, sink_api
 from brokoli import bash, contract_gate, migrate, wait
+from brokoli import dbt, notify
 from brokoli import code as code_node
+from brokoli.mapping import Map
 from brokoli.validation import validate_pipeline
 
 
@@ -454,6 +456,136 @@ class TestValidateEdges:
             b = sink_db("B", a, table="out", conn_id="pg")
         vr = validate_pipeline(p)
         assert vr.valid
+
+
+class TestValidateEdgeDirection:
+    """brokoli-sdk#129: refuse at build time the edges the server refuses
+    (core engine/validate.go, validateEdgeSemantics) -- an incoming edge to a
+    source-capable node, and an outgoing edge from a sink/notify/migrate."""
+
+    def _edge_errors(self, p):
+        return [e for e in validate_pipeline(p).errors if e.field == "edges"]
+
+    def test_incoming_edge_into_source_db_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            a = source_db("A", query="SELECT 1", conn_id="pg")
+            b = source_db("B", query="SELECT 2", conn_id="pg")
+            a >> b
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "B" and "cannot receive incoming edges" in e.message for e in errors
+        ), [str(e) for e in errors]
+
+    def test_incoming_edge_into_dbt_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            raw = source_db("Raw", query="SELECT 1", conn_id="w")
+            raw >> dbt("Models", command="build", project_dir="/app")
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Models" and "(type dbt) cannot receive incoming edges" in e.message
+            for e in errors
+        ), [str(e) for e in errors]
+
+    def test_incoming_edge_into_migrate_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("Src", query="SELECT 1", conn_id="w")
+            src >> migrate(
+                "Mig", source_conn_id="a", target_conn_id="b", query="SELECT 1", table="t"
+            )
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Mig" and "cannot receive incoming edges" in e.message for e in errors
+        ), [str(e) for e in errors]
+
+    def test_outgoing_edge_from_sink_db_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("Src", query="SELECT 1", conn_id="w")
+            s = sink_db("Sink", input=src, table="t", conn_id="w")
+            s >> notify("Done", notify_type="webhook", webhook_url="https://x")
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Sink" and "(type sink_db) cannot have outgoing edges" in e.message
+            for e in errors
+        ), [str(e) for e in errors]
+
+    def test_outgoing_edge_from_sink_file_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("Src", query="SELECT 1", conn_id="w")
+            s = sink_file("Sink", input=src, path="/out.csv")
+            s >> notify("Done", notify_type="webhook", webhook_url="https://x")
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Sink" and "cannot have outgoing edges" in e.message for e in errors
+        ), [str(e) for e in errors]
+
+    def test_outgoing_edge_from_sink_api_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("Src", query="SELECT 1", conn_id="w")
+            s = sink_api("Sink", input=src, url="https://x")
+            s >> notify("Done", notify_type="webhook", webhook_url="https://x")
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Sink" and "cannot have outgoing edges" in e.message for e in errors
+        ), [str(e) for e in errors]
+
+    def test_outgoing_edge_from_notify_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("Src", query="SELECT 1", conn_id="w")
+            n = notify("Note", input=src, notify_type="webhook", webhook_url="https://x")
+            n >> sink_db("Sink", table="t", conn_id="w")
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Note" and "(type notify) cannot have outgoing edges" in e.message
+            for e in errors
+        ), [str(e) for e in errors]
+
+    def test_outgoing_edge_from_migrate_is_refused(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            m = migrate("Mig", source_conn_id="a", target_conn_id="b", query="SELECT 1", table="t")
+            m >> sink_db("Sink", table="t", conn_id="w")
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Mig" and "(type migrate) cannot have outgoing edges" in e.message
+            for e in errors
+        ), [str(e) for e in errors]
+
+    def test_map_over_edge_into_source_is_allowed(self):
+        # A mapped node runs once per item of an upstream collection, and that
+        # single map-over edge is the one incoming edge a source may have.
+        with Pipeline("t", pipeline_id="t") as p:
+            customers = source_db("Customers", query="SELECT id FROM customers", conn_id="shop")
+            orders = source_db(
+                "Orders",
+                query="SELECT * FROM orders WHERE customer_id = ${item.id}",
+                conn_id="shop",
+                map=Map(over=customers, key="id"),
+            )
+            orders >> sink_db("Out", table="o", conn_id="shop")
+        assert validate_pipeline(p).valid
+
+    def test_non_map_over_edge_into_mapped_source_is_refused(self):
+        # The exemption is only for the map-over edge itself: a second,
+        # unrelated incoming edge to a mapped source is still refused.
+        with Pipeline("t", pipeline_id="t") as p:
+            customers = source_db("Customers", query="SELECT id FROM customers", conn_id="shop")
+            other = source_db("Other", query="SELECT 1", conn_id="shop")
+            orders = source_db(
+                "Orders",
+                query="SELECT * FROM orders WHERE customer_id = ${item.id}",
+                conn_id="shop",
+                map=Map(over=customers, key="id"),
+            )
+            other >> orders
+        errors = self._edge_errors(p)
+        assert any(
+            e.node_name == "Orders" and "cannot receive incoming edges" in e.message for e in errors
+        ), [str(e) for e in errors]
+
+    def test_source_to_sink_has_no_edge_direction_error(self):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("Src", query="SELECT 1", conn_id="w")
+            src >> sink_db("Sink", table="t", conn_id="w")
+        assert self._edge_errors(p) == []
 
 
 class TestValidateFullPipeline:

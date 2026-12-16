@@ -1,11 +1,16 @@
 """
 Example 5: Fully Custom Pipeline with Sensor
 ─────────────────────────────────────────────
-Wait for a daily export file, read it with a custom source,
-enrich with an API call, validate, and push to a custom sink.
+Read a daily export file with a custom source, normalize and validate
+the rows, wait until the CRM is ready to accept them, and push to a
+custom sink.
 
-Zero built-in nodes — 100% decorators. Shows you can build
-a complete pipeline without knowing the node type system.
+Zero built-in nodes, 100% decorators. Shows you can build a complete
+pipeline without knowing the node type system.
+
+A @source reads the file and so is the pipeline's origin: it takes no
+upstream input. A @sensor is a pass-through gate, so it sits in the data
+path (here just before the push) rather than ahead of the source.
 
 Showcases: @sensor, @source, @map, @filter, @validate, @sink.
 
@@ -23,10 +28,15 @@ with Pipeline(
     tags=["partner", "ingest"],
 ) as p:
 
-    @sensor("Wait for partner file", poll_interval=30, timeout=1800)
-    def file_ready():
-        import os
-        return os.path.exists("/data/incoming/partner_leads.csv")
+    @sensor("Wait for CRM import window", poll_interval=30, timeout=1800)
+    def crm_ready():
+        import urllib.request
+
+        try:
+            urllib.request.urlopen("https://api.crm.example.com/health", timeout=5)
+            return True
+        except Exception:
+            return False
 
     @source("Read Partner CSV")
     def read_csv():
@@ -66,4 +76,4 @@ with Pipeline(
             )
             urllib.request.urlopen(req, timeout=10)
 
-    file_ready >> read_csv >> normalize >> valid_email >> enough_leads >> push_to_crm
+    read_csv >> normalize >> valid_email >> enough_leads >> crm_ready >> push_to_crm

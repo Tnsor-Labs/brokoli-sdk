@@ -1209,16 +1209,18 @@ def dbt(
     generated profile. ``output_model`` names the model whose table this
     node hands downstream when the selection builds more than one.
 
+    A dbt node reads from the warehouse itself (via ``conn_id`` or a
+    ``profiles_dir``), so it is a source: it takes no upstream input and
+    cannot receive an incoming edge. Wire its output onward instead.
+
     Example::
 
         with Pipeline("Analytics") as p:
-            raw = source_db("Extract", query="SELECT * FROM raw.events",
-                            conn_id="warehouse")
             models = dbt("Transform", command="build",
                          select="staging.events marts.revenue",
                          project_dir="/app/dbt", target="prod")
-            raw >> models >> notify("Done", notify_type="slack",
-                                    webhook_url="https://hooks.slack.com/...")
+            models >> notify("Done", notify_type="slack",
+                             webhook_url="https://hooks.slack.com/...")
     """
     optional: dict = {
         "project_dir": project_dir,
@@ -1332,13 +1334,18 @@ def wait(
     duration string such as ``"90s"`` or ``"2h30m"``, a number of seconds,
     or a ``datetime.timedelta``.
 
+    A wait is a pass-through: it sits between two nodes and holds the rows
+    until its condition holds, so wire it after a source (not before one --
+    a source takes no incoming edge).
+
     Example::
 
         with Pipeline("Daily load") as p:
-            ready = wait("Export landed", condition="file_exists",
-                         path="/data/exports/{{ ds }}/*.csv",
+            rows = source_file("Read export", path="/data/exports/{{ ds }}/orders.csv")
+            ready = wait("Approval landed", input=rows, condition="file_exists",
+                         path="/data/approvals/{{ ds }}/ok.flag",
                          poll_interval="5m", timeout="4h")
-            ready >> source_file("Read export", path="/data/exports/{{ ds }}/orders.csv")
+            ready >> sink_db("Publish", table="orders", conn_id="dwh")
     """
     optional: dict = {
         "path": path,
