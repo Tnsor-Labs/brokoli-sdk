@@ -76,6 +76,15 @@ those are called out explicitly.
 
 ### Fixed
 
+- **`task.expand()` no longer loses a task's bundle, and accepts any
+  upstream node.** A `package="bundle"` task expanded over a collection used
+  to serialise an inline wrapper script and drop the bundle, so the server
+  ran the wrong code; `expand()` now builds the same `task_bundle` node that
+  calling the task with `map=Map(...)` builds. It also required each keyword
+  to be a `CollectionRef`, which no built-in source returns, so the natural
+  `parse.expand(file=source_db(...))` raised `TypeError`; it now accepts any
+  `NodeRef` (for example a `DatasetRef`), matching `Map`. (Tnsor-Labs/brokoli-sdk#127)
+
 - **Docstrings corrected to match the server.** Four statements no longer
   matched the engine: `Client.dry_run` said "a sink still writes" (since core
   v0.19.0 a preview holds back sinks, `notify`, `migrate`, `bash`, `dbt`,

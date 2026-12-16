@@ -349,6 +349,28 @@ class TestPipelineWiring:
         assert node["config"]["task_bundle"]["digest"].startswith("sha256:")
         assert "script" not in node["config"]
 
+    def test_a_bundled_task_expands(self, tmp_path, monkeypatch):
+        # #127: expand() ignored package="bundle" and always serialised an
+        # inline script, losing the bundle, so a bundled task expanded over a
+        # collection shipped the wrong code. It now builds the same bundle
+        # node __call__ does, with the map block from the expansion.
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".git").mkdir(exist_ok=True)
+        (tmp_path / "mod.py").write_text("def enrich(rows):\n    return rows\n")
+        mod = _load_module("mod", tmp_path)
+        from brokoli import Pipeline, source_db, task
+
+        with Pipeline("b", pipeline_id="b3") as pl:
+            customers = source_db("Customers", query="SELECT id FROM c", conn_id="shop")
+            enriched = task("Enrich", package="bundle")(mod.enrich).expand(
+                customer=customers, key="id"
+            )
+        node = next(n for n in pl.to_json()["nodes"] if n["id"] == enriched.node_id)
+        assert node["config"]["map"] == {"over": {"customer": customers.node_id}, "key": "id"}
+        assert node["config"]["task_bundle"]["digest"].startswith("sha256:")
+        assert "script" not in node["config"]
+        assert [b.digest for b in pl.task_bundles] == [node["config"]["task_bundle"]["digest"]]
+
     def test_bundle_via_task_decorator(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         pl = self._pipeline(tmp_path)
