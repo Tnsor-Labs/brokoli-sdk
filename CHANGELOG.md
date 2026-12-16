@@ -76,6 +76,17 @@ those are called out explicitly.
 
 ### Fixed
 
+- **`validate_pipeline` refuses a `sink_api` `body` that never references
+  `{{rows}}`.** A body template with no `{{rows}}` placeholder drops every
+  row of each batch, so core rejects it during pipeline validation. The SDK
+  did not, so `validate_pipeline` gave a false pass and the problem surfaced
+  only at save or run time. The check now mirrors core's
+  `templateReferencesRows`: an absent or null `body` is valid (the rows
+  array is the whole request body), the placeholder counts anywhere inside
+  an object value or array element but not as an object key, and any other
+  body is refused with the server's message.
+  (Tnsor-Labs/brokoli-sdk#134)
+
 - **A task bundle over core's file-total or entry cap is refused at build
   time, not on upload.** The packager checked only the gzipped archive size
   (64 MiB), but core refuses an upload on two more caps its `taskbundlev2`

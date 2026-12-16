@@ -481,9 +481,44 @@ def _validate_sink_file(name: str, config: dict[str, Any], result: ValidationRes
     _validate_enum(name, config, "format", _SINK_FILE_FORMATS, result)
 
 
+_SINK_ROWS_PLACEHOLDER = "{{rows}}"
+
+
+def _references_rows(template: Any) -> bool:
+    """Whether a sink_api body_template names the rows placeholder anywhere.
+
+    Recurses through object values and array elements; object keys do not
+    count, and a scalar counts only when it is exactly ``{{rows}}``. Mirrors
+    core's ``templateReferencesRows`` (engine/node_handlers.go) so the SDK
+    refuses the same templates the server does.
+    """
+    if isinstance(template, str):
+        return template == _SINK_ROWS_PLACEHOLDER
+    if isinstance(template, dict):
+        return any(_references_rows(value) for value in template.values())
+    if isinstance(template, list):
+        return any(_references_rows(element) for element in template)
+    return False
+
+
 def _validate_sink_api(name: str, config: dict[str, Any], result: ValidationResult) -> None:
     if not config.get("url"):
         result.add_error(name, "url", "Sink API requires a 'url'")
+    # A body_template that never names the {{rows}} placeholder would drop
+    # every row of each batch, so the server refuses it (core engine/validate.go,
+    # via templateReferencesRows). An absent or null body_template is valid: the
+    # rows array then becomes the whole request body.
+    if (
+        "body_template" in config
+        and config["body_template"] is not None
+        and not _references_rows(config["body_template"])
+    ):
+        result.add_error(
+            name,
+            "body_template",
+            f"body_template does not reference {_SINK_ROWS_PLACEHOLDER}, so every row would be"
+            f" dropped; put {_SINK_ROWS_PLACEHOLDER} where the batch rows should go",
+        )
 
 
 def _validate_join(name: str, config: dict[str, Any], result: ValidationResult) -> None:

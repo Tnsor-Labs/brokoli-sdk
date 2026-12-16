@@ -115,6 +115,83 @@ class TestValidateSinkAPI:
         vr = validate_pipeline(p)
         assert vr.valid
 
+    def test_absent_body_template_is_valid(self):
+        # No body: the rows array is the whole request body.
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api("Hook", input=src, url="https://api.example/ingest")
+        vr = validate_pipeline(p)
+        assert vr.valid
+
+    def test_top_level_rows_placeholder_is_valid(self):
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api("Hook", input=src, url="https://api.example/ingest", body="{{rows}}")
+        vr = validate_pipeline(p)
+        assert vr.valid
+
+    def test_rows_placeholder_nested_in_object_is_valid(self):
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api(
+                "Hook",
+                input=src,
+                url="https://api.example/ingest",
+                body={"records": "{{rows}}"},
+            )
+        vr = validate_pipeline(p)
+        assert vr.valid
+
+    def test_rows_placeholder_nested_in_array_is_valid(self):
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api(
+                "Hook",
+                input=src,
+                url="https://api.example/ingest",
+                body={"batch": {"items": ["{{rows}}"]}},
+            )
+        vr = validate_pipeline(p)
+        assert vr.valid
+
+    def test_body_template_without_rows_placeholder_is_refused(self):
+        # The repro from brokoli-sdk#134: a template that drops every row.
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api(
+                "Hook",
+                input=src,
+                url="https://api.example/ingest",
+                body={"records": "data"},
+            )
+        vr = validate_pipeline(p)
+        assert not vr.valid
+        assert any(
+            e.field == "body_template" and "{{rows}}" in e.message for e in vr.errors
+        )
+
+    def test_non_placeholder_scalar_body_is_refused(self):
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api("Hook", input=src, url="https://api.example/ingest", body="data")
+        vr = validate_pipeline(p)
+        assert not vr.valid
+        assert any("{{rows}}" in e.message for e in vr.errors)
+
+    def test_placeholder_as_object_key_does_not_count(self):
+        # Keys are not substituted, only values, so this still drops every row.
+        with Pipeline("test") as p:
+            src = source_db("DB", query="SELECT 1", conn_id="pg")
+            sink_api(
+                "Hook",
+                input=src,
+                url="https://api.example/ingest",
+                body={"{{rows}}": "data"},
+            )
+        vr = validate_pipeline(p)
+        assert not vr.valid
+        assert any(e.field == "body_template" for e in vr.errors)
+
 
 class TestValidateQualityCheck:
     def test_missing_rules(self):
