@@ -114,6 +114,87 @@ class TestCodeGeneration:
         assert "#ERROR" in script
 
 
+class TestTaskReturnValue:
+    """brokoli-sdk#122: a task return value the wrapper cannot turn into rows
+    must fail the node naming the type, not silently emit the node's input. A
+    {columns, rows} dict is accepted as the code node's own output shape, and
+    None keeps meaning passthrough."""
+
+    @staticmethod
+    def _run(fn, rows=None, columns=None):
+        with Pipeline("t", pipeline_id="t") as p:
+            src = source_db("S", query="SELECT 1", conn_id="pg")
+            task("T")(fn)(src)
+        script = next(n for n in p.to_json()["nodes"] if n["type"] == "code")["config"]["script"]
+        ns = {"rows": rows if rows is not None else [{"id": 1}], "columns": columns or ["id"]}
+        exec(script, ns)
+        return ns["output_data"]
+
+    def test_columns_rows_dict_is_the_node_output(self):
+        def build(rows):
+            return {"columns": ["id", "greeting"], "rows": [{"id": 1, "greeting": "hi"}]}
+
+        out = self._run(build)
+        assert out == {"columns": ["id", "greeting"], "rows": [{"id": 1, "greeting": "hi"}]}
+
+    def test_rows_dict_without_columns_infers_them(self):
+        def build(rows):
+            return {"rows": [{"a": 1, "b": 2}]}
+
+        out = self._run(build)
+        assert out["rows"] == [{"a": 1, "b": 2}]
+        assert sorted(out["columns"]) == ["a", "b"]
+
+    def test_list_of_dicts_becomes_rows(self):
+        def build(rows):
+            return [{"a": 1}, {"a": 2}]
+
+        assert self._run(build) == {"columns": ["a"], "rows": [{"a": 1}, {"a": 2}]}
+
+    def test_none_passes_the_input_through(self):
+        def noop(rows):
+            return None
+
+        assert self._run(noop, rows=[{"id": 9}], columns=["id"]) == {
+            "columns": ["id"],
+            "rows": [{"id": 9}],
+        }
+
+    def test_empty_list_is_empty_output(self):
+        def build(rows):
+            return []
+
+        assert self._run(build) == {"columns": ["id"], "rows": []}
+
+    def test_plain_dict_fails_naming_the_type(self):
+        def build(rows):
+            return {"id": 1, "greeting": "hi"}
+
+        with pytest.raises(TypeError, match="task returned dict, which is not rows"):
+            self._run(build)
+
+    def test_scalar_fails_naming_the_type(self):
+        def build(rows):
+            return 5
+
+        with pytest.raises(TypeError, match="task returned int, which is not rows"):
+            self._run(build)
+
+    def test_list_of_non_dicts_fails(self):
+        def build(rows):
+            return [1, 2, 3]
+
+        with pytest.raises(TypeError, match="not all row dicts"):
+            self._run(build)
+
+    def test_dict_with_non_list_rows_fails(self):
+        def build(rows):
+            return {"columns": [], "rows": 5}
+
+        with pytest.raises(TypeError, match="'rows' is int"):
+            self._run(build)
+
+
 class TestTaskResult:
     def test_basic(self):
         r = TaskResult(data=[{"a": 1}, {"a": 2}])
