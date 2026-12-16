@@ -522,13 +522,18 @@ class Client:
         return str(self.pipeline(str(identifier))["id"])
 
     def dry_run(self, pipeline: Any) -> dict[str, Any]:
-        """Execute ``pipeline`` on up to 10 rows without recording a run.
+        """Preview ``pipeline`` on up to 10 rows without recording a run.
 
         Returns the server's per-node results under ``"results"``, and
         ``"error"`` when a node failed (the results up to that point are
-        still returned). It really runs the nodes, against their real
-        connections: a sink still writes. ``pipeline`` resolves the same
-        way as :meth:`run`.
+        still returned). It really runs the nodes that only read or compute
+        (sources, code), against their real connections, but since core
+        v0.19.0 it holds back every node that could write outside Brokoli
+        (sinks, ``notify``, ``migrate``, ``bash``, ``dbt``, tasks, waits, and
+        anything declaring the sink capability) and everything downstream of
+        one, and it fires no hooks and leaves no run in history. A held node
+        reports status ``"held"``; a node after one reports ``"not_run"``.
+        ``pipeline`` resolves the same way as :meth:`run`.
         """
         payload = self._request(
             "POST", f"/api/pipelines/{self._remote_id(pipeline)}/dry-run", body={}
@@ -550,8 +555,15 @@ class Client:
 
         A ``datetime`` (or an RFC3339 string) is an exact instant; a
         ``date`` (or a ``YYYY-MM-DD`` string) is a whole day, with ``end``
-        inclusive, as ``brokoli backfill`` treats it. ``force`` re-runs
-        intervals that already succeeded.
+        inclusive, as ``brokoli backfill`` treats it.
+
+        A backfill always re-runs each interval in the range, succeeded or
+        not: a re-do appends to history rather than being refused. ``force``
+        is not about that; it skips the server's check that the pipeline
+        references an interval at all (``${interval.start}``/``.end`` or
+        ``${param.date}``). Without a reference, the server refuses the
+        backfill, because every interval would run over identical data;
+        ``force`` runs it anyway.
         """
         body: dict[str, Any] = {}
         for key, value in (("start", start), ("end", end)):

@@ -76,6 +76,18 @@ those are called out explicitly.
 
 ### Fixed
 
+- **Docstrings corrected to match the server.** Four statements no longer
+  matched the engine: `Client.dry_run` said "a sink still writes" (since core
+  v0.19.0 a preview holds back sinks, `notify`, `migrate`, `bash`, `dbt`,
+  tasks and waits, and everything downstream, and writes nothing outside
+  Brokoli); `Client.backfill(force=True)` said it "re-runs intervals that
+  already succeeded" (a backfill re-runs every interval regardless; `force`
+  instead skips the server's check that the pipeline references an interval
+  at all); the `@task` note on `on_failure="skip"` now says the server acts
+  on `on_failure` only for `quality_check` nodes, so it is a no-op on a task;
+  and the `sink_file` docstring no longer shows a Parquet example (the server
+  writes CSV, JSON or SQL). Documentation only. (Tnsor-Labs/brokoli-sdk#130)
+
 - **`@task(on_success=...)` and a callable `@task(on_failure=...)` are now
   refused at decoration time instead of being silently dropped.** Neither had
   a server-side mechanism (the engine cannot run a Python callable after a
