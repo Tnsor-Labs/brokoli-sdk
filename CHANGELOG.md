@@ -76,6 +76,16 @@ those are called out explicitly.
 
 ### Fixed
 
+- **`@task(on_success=...)` and a callable `@task(on_failure=...)` are now
+  refused at decoration time instead of being silently dropped.** Neither had
+  a server-side mechanism (the engine cannot run a Python callable after a
+  node), so a pipeline written with `@task(on_success=notify)` deployed and
+  then never called `notify`. Both now raise a `PipelineError` naming the
+  pipeline lifecycle hooks that do fire server-side,
+  `Pipeline(on_start=..., on_success=..., on_failure=...)`, which take a
+  webhook URL. `on_failure="skip"` still reaches the node config unchanged.
+  (Tnsor-Labs/brokoli-sdk#126)
+
 - **A `@task` whose return value the wrapper cannot turn into rows now fails
   the node instead of silently emitting its input.** The generated task
   wrapper recognised a list of dicts, a `TaskResult`, a DataFrame and `None`

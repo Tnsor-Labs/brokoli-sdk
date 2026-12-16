@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
+from brokoli.exceptions import PipelineError
 from brokoli.pipeline import (
     Pipeline,
     _ConditionWrapper,
@@ -125,7 +126,32 @@ def task(
     interface directly (parameter inference still runs independently).
     Requires a server that advertises the ``task-interface-v1`` execution
     feature; older servers simply never see the field.
+
+    ``on_success`` and a callable ``on_failure`` are refused: the server has
+    no way to run a Python callable after a node, so they would never fire.
+    For post-run notifications use the pipeline's own lifecycle hooks,
+    ``Pipeline(on_start=..., on_success=..., on_failure=...)``, which take a
+    webhook URL the server calls. (``on_failure="skip"`` reaches the node
+    config unchanged.)
     """
+    # on_success, and a callable on_failure, have no server-side mechanism:
+    # the engine cannot run a Python callable after a node, so these were
+    # accepted and silently discarded. Refuse them at decoration time, naming
+    # the pipeline lifecycle hooks that do fire server-side, rather than let a
+    # pipeline deploy that never calls them (#126).
+    if on_success is not None:
+        raise PipelineError(
+            "@task(on_success=...) is not honoured: there is no way to run a Python "
+            "callable after a node on the server. Use a pipeline lifecycle hook instead, "
+            "e.g. Pipeline(on_success=<webhook url>), which the server calls."
+        )
+    if callable(on_failure):
+        raise PipelineError(
+            "@task(on_failure=<callable>) is not honoured: there is no way to run a Python "
+            "callable after a node on the server. Use a pipeline lifecycle hook instead, "
+            "e.g. Pipeline(on_failure=<webhook url>), which the server calls."
+        )
+
     config: dict = {}
     if retries is not UNSET and retries is not None:
         config["max_retries"] = retries
