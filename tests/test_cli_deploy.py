@@ -8,7 +8,10 @@ from unittest.mock import Mock
 import pytest
 
 from brokoli import cli
+from brokoli.compatibility import preflight_server_compatibility
 from brokoli.exceptions import DeployError, ValidationError
+
+from conftest import FakeBrokoli
 
 
 class FakePipeline:
@@ -40,7 +43,7 @@ def _args():
 def _install_pipelines(monkeypatch, pipelines):
     monkeypatch.setattr(cli, "_collect_files", lambda _: ["pipelines.py"])
     monkeypatch.setattr(cli, "load_pipeline_from_file", lambda _: pipelines)
-    monkeypatch.setattr(cli, "preflight_server_compatibility", Mock())
+    monkeypatch.setattr(cli, "preflight_server_compatibility", Mock(return_value=None))
 
 
 def test_deploy_lists_once_and_matches_pipeline_id_before_name(monkeypatch):
@@ -64,6 +67,7 @@ def test_deploy_lists_once_and_matches_pipeline_id_before_name(monkeypatch):
         pipeline,
         pipeline.to_json(),
         remote[1],
+        server_upserts=False,
     )
 
 
@@ -261,3 +265,47 @@ def test_invalid_pipeline_is_reported_before_remote_lookup(monkeypatch):
     result.print_report.assert_called_once_with()
     list_remote.assert_not_called()
     upsert.assert_not_called()
+
+
+def _deploy_to(monkeypatch, server, pipeline):
+    _install_pipelines(monkeypatch, [pipeline])
+    monkeypatch.setattr(cli, "preflight_server_compatibility", preflight_server_compatibility)
+    pipeline.to_json = lambda: {
+        "ir_version": "2.0",
+        "pipeline_id": pipeline.pipeline_id,
+        "name": pipeline.name,
+        "nodes": [],
+        "edges": [],
+    }
+    args = _args()
+    args.server = server
+    FakeBrokoli.tokens.add("secret")
+    FakeBrokoli.use_cursor_shape = False
+    cli.deploy(args)
+
+
+@pytest.mark.parametrize("server_upserts, method", [(True, "UPSERT"), (False, "POST")])
+def test_deploy_creates_through_the_upsert_where_there_is_one(
+    monkeypatch, server, capsys, server_upserts, method
+):
+    FakeBrokoli.upserts = server_upserts
+    FakeBrokoli.pipelines_flat = []
+    _deploy_to(monkeypatch, server, FakePipeline("orders", "orders"))
+    assert [m for m, _ in FakeBrokoli.deployed] == [method]
+    assert "Created: orders" in capsys.readouterr().out
+
+
+def test_deploy_overtaken_since_the_lookup_updates(monkeypatch, server, capsys):
+    FakeBrokoli.upserts = True
+    FakeBrokoli.pipelines_flat = [{"id": "theirs", "pipeline_id": "orders", "name": "orders"}]
+    monkeypatch.setattr(cli, "_list_remote_pipelines", Mock(return_value=[]))
+    _deploy_to(monkeypatch, server, FakePipeline("orders", "orders"))
+    assert "Updated: orders (theirs)" in capsys.readouterr().out
+
+
+def test_deploy_still_refuses_a_name_of_another_pipeline_id(monkeypatch, server):
+    FakeBrokoli.upserts = True
+    FakeBrokoli.pipelines_flat = [{"id": "a", "pipeline_id": "old-id", "name": "orders"}]
+    with pytest.raises(DeployError, match="different pipeline_id"):
+        _deploy_to(monkeypatch, server, FakePipeline("orders", "orders"))
+    assert FakeBrokoli.deployed == []

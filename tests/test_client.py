@@ -294,6 +294,18 @@ class TestDeploy:
         assert FakeBrokoli.login_calls == 1
         assert result["id"].startswith("created-")
 
+    @pytest.mark.parametrize("pipeline_id", ["orders", "team/orders %2F"])
+    def test_a_server_that_upserts_gets_one_request(self, server, pipeline_id):
+        FakeBrokoli.upserts = True
+        FakeBrokoli.pipelines_flat = []
+        client = _static_client(server)
+        pipeline = self._pipeline()
+        pipeline.pipeline_id = pipeline_id
+        created = client.deploy(pipeline, validate=False)
+        assert client.deploy(pipeline, validate=False)["id"] == created["id"]
+        assert [method for method, _ in FakeBrokoli.deployed] == ["UPSERT", "UPSERT"]
+        assert not [p for m, p, _ in FakeBrokoli.seen if m == "GET" and "/pipelines" in p]
+
     @staticmethod
     def _quiet_preflight(monkeypatch):
         import brokoli.compatibility as compatibility

@@ -9,6 +9,14 @@ those are called out explicitly.
 
 ### Added
 
+- **Deploys no longer race.** Against a server that advertises
+  `pipeline_upsert`, `Client.deploy` creates or replaces the pipeline with one
+  request instead of listing every pipeline first, and `brokoli deploy` creates
+  through the same endpoint, so a pipeline somebody else deployed in the meantime
+  is replaced instead of failing. The command still looks first, because it
+  refuses a name that belongs to another `pipeline_id`. Older servers are
+  deployed to as before.
+
 - **`group(...)`: map a whole subgraph over a collection.** A new context
   manager builds a named subgraph that runs once per item of the collection
   its `map` ranges over (ADR-050 phase 2, IR 2.3). Nodes created in its body

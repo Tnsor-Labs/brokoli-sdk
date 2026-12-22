@@ -431,15 +431,19 @@ class Client:
         (pipeline_id first, then name, never a guess across duplicates),
         without the CLI's printing. ``validate=False`` skips client-side
         validation, exactly like ``--skip-validation``.
+
+        A server that can create or replace by ``pipeline_id`` gets one
+        request, so two deploys at once cannot both create. On an older one
+        the client looks the pipeline up first.
         """
-        from brokoli.compatibility import preflight_server_compatibility
+        from brokoli.compatibility import preflight_server_compatibility, upsert_path
         from brokoli.validation import validate_pipeline
 
         # preflight/validate read _auth_header() directly rather than
         # going through _request, so a credentialed client that hasn't
         # made any other call yet needs its lazy login triggered here too.
         self._ensure_login()
-        preflight_server_compatibility(
+        capabilities = preflight_server_compatibility(
             [pipeline],
             self.server,
             self._auth_header(),
@@ -461,24 +465,30 @@ class Client:
         self.upload_task_bundles(pipeline)
 
         payload = pipeline.to_json()
-        remote = self.pipelines()
         logical_id = payload.get("pipeline_id") or ""
+        if logical_id and capabilities is not None and capabilities.pipeline_upsert:
+            response = self._request("PUT", upsert_path(logical_id), body=payload)
+        else:
+            response = self._deploy_after_lookup(payload, logical_id)
+        if not isinstance(response, dict):
+            raise APIError(f"malformed deploy response: {response!r}")
+        return response
+
+    def _deploy_after_lookup(self, payload: dict[str, Any], logical_id: str) -> Any:
+        """Find the pipeline to replace, by pipeline_id or else by name, and
+        replace it, or create one."""
+        remote = self.pipelines()
         if logical_id:
             matches = [r for r in remote if r.get("pipeline_id") == logical_id]
         else:
             matches = [r for r in remote if r.get("name") == payload.get("name")]
         if len({m.get("id") for m in matches}) > 1:
             raise APIError(f"deploy target for {payload.get('name')!r} is ambiguous on the server")
-
         if matches:
             existing_id = matches[0]["id"]
             payload["id"] = existing_id
-            response = self._request("PUT", f"/api/pipelines/{existing_id}", body=payload)
-        else:
-            response = self._request("POST", "/api/pipelines", body=payload)
-        if not isinstance(response, dict):
-            raise APIError(f"malformed deploy response: {response!r}")
-        return response
+            return self._request("PUT", f"/api/pipelines/{existing_id}", body=payload)
+        return self._request("POST", "/api/pipelines", body=payload)
 
     def delete_pipeline(self, pipeline: Any) -> None:
         """Delete a pipeline from the server.

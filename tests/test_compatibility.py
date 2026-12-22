@@ -192,7 +192,7 @@ def test_deploy_loads_and_preflights_all_pipelines_before_persistence(monkeypatc
     monkeypatch.setattr(
         cli,
         "_upsert_pipeline",
-        lambda *args: events.append(("upsert", args[2].name)),
+        lambda *args, **_: events.append(("upsert", args[2].name)),
     )
 
     cli.deploy(args)

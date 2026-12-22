@@ -46,6 +46,7 @@ class FakeBrokoli(BaseHTTPRequestHandler):
     trigger_shape = "run_id"  # or "id" or "nested"
     triggered: list = []
     deployed: list = []
+    upserts = False  # whether the server creates or replaces by pipeline_id
     task_stored_digests: set = set()
     logs_shape = "list"  # or "wrapped"
     log_entries: list = []
@@ -187,6 +188,17 @@ class FakeBrokoli(BaseHTTPRequestHandler):
         cls = type(self)
         if not self._authed():
             return self._json(401, {"error": "unauthenticated"})
+        by_id = "/api/pipelines/by-pipeline-id/"
+        if cls.upserts and self.path.startswith(by_id):
+            payload = self._read_body()
+            cls.deployed.append(("UPSERT", payload))
+            wanted = urllib.parse.unquote(self.path[len(by_id) :])
+            for known in cls.pipelines_flat:
+                if known.get("pipeline_id") == wanted:
+                    return self._json(200, {**payload, "id": known["id"]})
+            created = {**payload, "id": f"created-{len(cls.deployed)}"}
+            cls.pipelines_flat.append(created)
+            return self._json(201, created)
         if self.path.startswith("/api/pipelines/"):
             payload = self._read_body()
             cls.events.append("update")
@@ -220,7 +232,9 @@ class FakeBrokoli(BaseHTTPRequestHandler):
         if not self._authed():
             return self._json(401, {"error": "unauthenticated"})
         if self.path == "/api/capabilities":
-            return self._json(200, {"supported_ir_versions": ["2.0"]})
+            return self._json(
+                200, {"supported_ir_versions": ["2.0"], "pipeline_upsert": cls.upserts}
+            )
         if self.path.startswith("/api/pipelines/") and "/dlq" in self.path:
             pipeline_id = self.path.split("/")[3]
             parsed = urllib.parse.urlsplit(self.path)
@@ -288,6 +302,7 @@ def server():
     FakeBrokoli.trigger_shape = "run_id"
     FakeBrokoli.triggered = []
     FakeBrokoli.deployed = []
+    FakeBrokoli.upserts = False
     FakeBrokoli.logs_shape = "list"
     FakeBrokoli.log_entries = []
     FakeBrokoli.dlq_entries = {}

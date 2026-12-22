@@ -20,7 +20,7 @@ import yaml
 import brokoli
 from brokoli.client import DEFAULT_SERVER
 from brokoli import device
-from brokoli.compatibility import preflight_server_compatibility
+from brokoli.compatibility import preflight_server_compatibility, upsert_path
 from brokoli.exceptions import CompatibilityError, DeployError, ValidationError
 from brokoli.ir import canonical_json, diff_ir, ir_digest, normalize_ir
 
@@ -264,8 +264,14 @@ def _upsert_pipeline(
     pipeline: Any,
     payload: dict[str, Any],
     match: dict[str, Any] | None,
+    *,
+    server_upserts: bool = False,
 ) -> None:
     """Create or update a pipeline on the server.
+
+    Without a match it creates one. Where the server can create or replace by
+    pipeline_id (``server_upserts``) that is what it asks for, so a pipeline
+    somebody else deployed since the lookup is replaced rather than an error.
 
     Raises:
         DeployError: On HTTP errors from the server.
@@ -276,6 +282,10 @@ def _upsert_pipeline(
         url = f"{server}/api/pipelines/{pid}"
         method = "PUT"
         verb = "Updated"
+    elif server_upserts and payload.get("pipeline_id"):
+        url = server + upsert_path(payload["pipeline_id"])
+        method = "PUT"
+        verb = "Created"
     else:
         url = f"{server}/api/pipelines"
         method = "POST"
@@ -295,6 +305,8 @@ def _upsert_pipeline(
         raise DeployError(pipeline.name, e.code, body)
 
     result = json.loads(resp.read())
+    if match is None and resp.status == 200:
+        verb = "Updated"
     print(f"  {verb}: {pipeline.name} ({result['id'][:8]})")
     print(f"    {len(payload['nodes'])} nodes, {len(payload['edges'])} edges")
     # Auditable record of exactly what was deployed: a content digest of the
@@ -319,7 +331,7 @@ def deploy(args: argparse.Namespace) -> None:
         print(f"Loading {f}...")
         pipelines.extend(load_pipeline_from_file(str(f)))
 
-    preflight_server_compatibility(
+    capabilities = preflight_server_compatibility(
         pipelines,
         server,
         auth_header,
@@ -356,7 +368,14 @@ def deploy(args: argparse.Namespace) -> None:
     _upload_task_bundles(server, auth_header, pipelines)
 
     for (pipeline, payload), match in zip(payloads, matches):
-        _upsert_pipeline(server, auth_header, pipeline, payload, match)
+        _upsert_pipeline(
+            server,
+            auth_header,
+            pipeline,
+            payload,
+            match,
+            server_upserts=capabilities is not None and capabilities.pipeline_upsert,
+        )
 
 
 def validate_cmd(args: argparse.Namespace) -> None:
