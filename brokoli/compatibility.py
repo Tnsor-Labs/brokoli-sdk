@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 import warnings
 from dataclasses import dataclass
@@ -78,6 +79,13 @@ class ServerCapabilities:
     # server predates the field; such a server cannot advertise node-map
     # either, so a mapped pipeline is refused for that instead.
     map_node_types: tuple[str, ...] | None = None
+    # PUT /api/pipelines/by-pipeline-id/{pipeline_id} creates or replaces.
+    pipeline_upsert: bool = False
+
+
+def upsert_path(pipeline_id: str) -> str:
+    """The path that creates or replaces the pipeline with *pipeline_id*."""
+    return f"/api/pipelines/by-pipeline-id/{urllib.parse.quote(pipeline_id, safe='')}"
 
 
 def _legacy_or_raise(message: str, allow_legacy_server: bool) -> None:
@@ -203,6 +211,8 @@ def fetch_server_capabilities(
         None if node_type_capabilities is None else tuple(node_type_capabilities),
         None if disabled is None and node_type_capabilities is None else tuple(disabled or ()),
         None if map_types is None else tuple(map_types),
+        # Only a literal true: anything else means asking the older way.
+        payload.get("pipeline_upsert") is True,
     )
 
 
@@ -388,8 +398,12 @@ def preflight_server_compatibility(
     auth_header: str = "",
     *,
     allow_legacy_server: bool = False,
-) -> None:
-    """Fail before persistence if any pipeline IR is unsupported."""
+) -> ServerCapabilities | None:
+    """Fail before persistence if any pipeline IR is unsupported.
+
+    Returns what the server can do, or ``None`` for an allowed legacy server
+    that does not say.
+    """
     pipeline_list = list(pipelines)
     capabilities = fetch_server_capabilities(
         server,
@@ -397,7 +411,7 @@ def preflight_server_compatibility(
         allow_legacy_server=allow_legacy_server,
     )
     if capabilities is None:
-        return
+        return None
 
     supported = set(capabilities.supported_ir_versions)
     for pipeline in pipeline_list:
@@ -451,3 +465,4 @@ def preflight_server_compatibility(
                 "would persist a pipeline that fails at run time. "
                 "--allow-legacy-server cannot override this."
             )
+    return capabilities
