@@ -1417,6 +1417,7 @@ def apply_pipelines(
     max_pipelines: Any = UNSET,
     max_nodes: Any = UNSET,
     allow_empty: Any = UNSET,
+    run_on_input_change: Any = UNSET,
     node_key: Optional[str] = None,
 ) -> DatasetRef:
     """Create, update and retire pipelines to match the definitions in *input*.
@@ -1436,6 +1437,8 @@ def apply_pipelines(
         max_nodes: The most nodes in each pipeline, up to 500.
         allow_empty: Accept an input without rows, which retires every
             pipeline this one made. Otherwise the run fails.
+        run_on_input_change: Also run after another pipeline in the workspace
+            writes a file or table that this one reads.
 
     Returns:
         A ref to a dataset saying what was done, with a row for each
@@ -1452,7 +1455,12 @@ def apply_pipelines(
     """
     config = _build_config(
         {"apply": apply},
-        {"max_pipelines": max_pipelines, "max_nodes": max_nodes, "allow_empty": allow_empty},
+        {
+            "max_pipelines": max_pipelines,
+            "max_nodes": max_nodes,
+            "allow_empty": allow_empty,
+            "run_on_input_change": run_on_input_change,
+        },
     )
     return _register_node(
         "apply_pipelines", name, config, input, ref_cls=DatasetRef, node_key=node_key

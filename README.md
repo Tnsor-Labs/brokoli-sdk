@@ -181,7 +181,8 @@ The definitions are made where the task runs. If this SDK is installed there,
 the task can build each one with `Pipeline` and return its `to_json()`.
 
 With `apply="review"`, the default, new pipelines start paused and later changes
-wait as change requests. A run acts with the permissions of whoever last saved
+wait as change requests. With `run_on_input_change=True`, the generator also
+runs after another pipeline writes a file or table it reads. A run acts with the permissions of whoever last saved
 the generator. The server's
 [generators guide](https://github.com/Tnsor-Labs/brokoli/blob/main/docs/generators.md)
 has the rules. Deploying needs a server that advertises `pipeline-generators`.

@@ -501,8 +501,9 @@ def _validate_apply_pipelines(name: str, config: dict[str, Any], result: Validat
             continue
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= limit:
             result.add_error(name, key, f"{key} is {value!r}; use a whole number from 1 to {limit}")
-    if not isinstance(config.get("allow_empty", False), bool):
-        result.add_error(name, "allow_empty", "allow_empty must be True or False")
+    for key in ("allow_empty", "run_on_input_change"):
+        if not isinstance(config.get(key, False), bool):
+            result.add_error(name, key, f"{key} must be True or False")
 
 
 _CONTRACT_IR_KEYS = ("ir_version", "contract", "input", "rules")

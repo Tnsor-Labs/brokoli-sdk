@@ -26,13 +26,16 @@ def _errors(p):
 
 
 def test_the_node():
-    p = _generator(apply="auto", max_pipelines=200, max_nodes=20, allow_empty=True)
+    p = _generator(
+        apply="auto", max_pipelines=200, max_nodes=20, allow_empty=True, run_on_input_change=True
+    )
     node = _node(p)
     assert node["config"] == {
         "apply": "auto",
         "max_pipelines": 200,
         "max_nodes": 20,
         "allow_empty": True,
+        "run_on_input_change": True,
     }
     assert node["capabilities"] == ["compute", "dataset-output"]
     assert [e["to"] for e in p.to_json()["edges"]] == [node["id"]]
@@ -56,7 +59,8 @@ def test_needs_a_server_that_can_save_pipelines():
         ({"max_nodes": 501}, "from 1 to 500"),
         ({"max_nodes": True}, "from 1 to 500"),
         ({"max_nodes": "9"}, "from 1 to 500"),
-        ({"allow_empty": "no"}, "True or False"),
+        ({"allow_empty": "no"}, "allow_empty must be True or False"),
+        ({"run_on_input_change": 1}, "run_on_input_change must be True or False"),
     ],
 )
 def test_wrong_settings_are_refused(options, message):
