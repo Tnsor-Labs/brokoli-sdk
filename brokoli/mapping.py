@@ -1,7 +1,7 @@
 """Mapping a node over an upstream collection (ADR-050 phase 1).
 
-``map=Map(...)`` on ``code()``, ``source_db()``, ``source_api()`` or a
-``@task`` call runs that node once per row of an upstream node, each row
+``map=Map(...)`` on ``code()``, ``source_db()``, ``source_api()``, a sink or
+a ``@task`` call runs that node once per row of an upstream node, each row
 its own instance with its own status, instead of once over the whole
 input. It compiles to the node's ``map`` block::
 
@@ -11,6 +11,16 @@ input. It compiles to the node's ``map`` block::
         query="SELECT * FROM orders WHERE customer_id = ${item.id}",
         conn_id="shop",
         map=Map(over=customers, key="id", max_parallel=8),
+    )
+
+A sink writes one part of its input per item. ``group_by`` names the
+columns to split it by, here one file per region::
+
+    sink_file(
+        "Per region",
+        input=orders,
+        path="orders/${item.region}.csv",
+        map=Map(over=orders, group_by="region"),
     )
 
 Not to be confused with the ``@map`` decorator, which applies a function
@@ -26,7 +36,7 @@ block, so deploy refuses a pipeline that maps unless the server advertises
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
 from brokoli.exceptions import PipelineError
 
@@ -34,6 +44,9 @@ if TYPE_CHECKING:
     from brokoli.pipeline import NodeRef
 
 ON_ITEM_FAILURE = ("fail", "continue", "skip")
+
+# The mappable node types whose items are parts of their input.
+MAPPABLE_SINKS = frozenset({"sink_file", "sink_db", "sink_api"})
 
 
 def _positive_int(name: str, value: Any) -> Optional[int]:
@@ -64,6 +77,10 @@ class Map:
             item, ``"continue"`` runs every item and then fails if any did,
             ``"skip"`` leaves failed items out of the output (and still
             fails when none succeeded).
+        group_by: For sinks only: the column, or columns, whose values
+            split the input into items, each of which writes all of its
+            rows. Without it every row is an item. Not with ``key``: the
+            values are the key.
     """
 
     over: Union["NodeRef", Mapping[str, "NodeRef"]]
@@ -71,6 +88,7 @@ class Map:
     max_items: Optional[int] = None
     max_parallel: Optional[int] = None
     on_item_failure: Optional[str] = None
+    group_by: Union[str, Sequence[str], None] = None
 
     def __post_init__(self) -> None:
         from brokoli.pipeline import NodeRef
@@ -103,6 +121,23 @@ class Map:
             raise PipelineError(
                 f"Map(on_item_failure=...) must be one of {', '.join(ON_ITEM_FAILURE)}, got {self.on_item_failure!r}"
             )
+        if self.group_by is not None:
+            columns = [self.group_by] if isinstance(self.group_by, str) else self.group_by
+            if (
+                not isinstance(columns, (list, tuple))
+                or not columns
+                or any(not isinstance(c, str) or not c.strip() for c in columns)
+                or len(set(columns)) != len(columns)
+            ):
+                raise PipelineError(
+                    f"Map(group_by=...) must be a column name or a list of them, each once, got {self.group_by!r}"
+                )
+            if self.key is not None:
+                raise PipelineError(
+                    "Map(...) takes key or group_by, not both: the group_by values are the key"
+                )
+            if not isinstance(self.group_by, str):
+                object.__setattr__(self, "group_by", tuple(columns))
 
     def refs(self) -> list["NodeRef"]:
         """The upstream nodes the items come from, each needing an edge."""
@@ -123,6 +158,10 @@ class Map:
         block: dict[str, Any] = {"over": over}
         if self.key is not None:
             block["key"] = self.key
+        if self.group_by is not None:
+            block["group_by"] = (
+                self.group_by if isinstance(self.group_by, str) else list(self.group_by)
+            )
         if self.max_items is not None:
             block["max_items"] = self.max_items
         if self.max_parallel is not None:
@@ -132,7 +171,13 @@ class Map:
         return block
 
 
-def prepare_map(pipeline: Any, config: dict[str, Any], spec: Optional[Map]) -> list["NodeRef"]:
+def prepare_map(
+    pipeline: Any,
+    config: dict[str, Any],
+    spec: Optional[Map],
+    node_type: str = "",
+    inputs: Sequence["NodeRef"] = (),
+) -> list["NodeRef"]:
     """Check ``spec`` against the pipeline and put its ``map`` block in
     ``config``, before the node is registered, and return the upstream
     nodes that need an edge to it (the server requires one from each).
@@ -145,5 +190,15 @@ def prepare_map(pipeline: Any, config: dict[str, Any], spec: Optional[Map]) -> l
         raise PipelineError("A node may have map or expansion, not both")
     refs = spec.refs()
     pipeline._validate_refs(refs)
+    if node_type in MAPPABLE_SINKS:
+        if len(refs) != 1:
+            raise PipelineError(f"A sink maps over one upstream node, got {len(refs)}")
+        # The server writes only the rows of the node the map is over.
+        if any(ref.node_id != refs[0].node_id for ref in inputs):
+            raise PipelineError(
+                "A mapped sink writes the rows of Map(over=...): give the same node as its input"
+            )
+    elif spec.group_by is not None:
+        raise PipelineError("Map(group_by=...) is for sinks; other nodes map over rows")
     config["map"] = spec.to_config()
     return refs

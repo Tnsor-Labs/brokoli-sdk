@@ -12,6 +12,7 @@ import pytest
 
 from brokoli import (
     Client,
+    Map,
     Pipeline,
     condition_node,
     sink_file,
@@ -26,9 +27,11 @@ from brokoli import (
     migrate,
     wait,
 )
+from brokoli.client import APIError
 from brokoli.testing import BackendProcess
 from brokoli.exceptions import CompatibilityError
 from brokoli.result import TaskResult
+from file_and_sink_cases import ACCEPTED, REFUSED, pipeline as case
 
 
 COMMAND = os.getenv("BROKOLI_BACKEND_COMMAND")
@@ -383,3 +386,42 @@ def test_partitioned_migrate_is_accepted_and_copies_every_range(client, tmp_path
     _run(client, pipeline)
     with sqlite3.connect(target_db_path) as conn:
         assert conn.execute("SELECT COUNT(*), MIN(id), MAX(id) FROM events").fetchone() == (30, 1, 30)
+
+
+def test_newest_file_is_split_by_region_and_moved_aside(client, tmp_path):
+    (tmp_path / "in").mkdir()
+    for name, age, rows in (("a_1.csv", 100, "0,old"), ("a_2.csv", 0, "1,north\n2,south\n3,north")):
+        path = tmp_path / "in" / name
+        path.write_text(f"id,region\n{rows}\n")
+        os.utime(path, (path.stat().st_atime, path.stat().st_mtime - age))
+    with Pipeline("Regions", pipeline_id=f"sdk-regions-{os.getpid()}") as pipeline:
+        rows = source_file(
+            "Read",
+            path=str(tmp_path / "in" / "a_*.csv"),
+            pick="newest",
+            after_read={"move_to": str(tmp_path / "done")},
+        )
+        sink_file(
+            "Write",
+            input=rows,
+            path=str(tmp_path / "out" / "${item.region}.csv"),
+            map=Map(over=rows, group_by="region"),
+        )
+
+    _run(client, pipeline)
+    assert (tmp_path / "out" / "north.csv").read_text().split() == ["id,region", "1,north", "3,north"]
+    assert (tmp_path / "out" / "south.csv").read_text().split() == ["id,region", "2,south"]
+    assert [p.name for p in (tmp_path / "in").iterdir()] == ["a_1.csv"]
+    assert [p.name for p in (tmp_path / "done").iterdir()] == ["a_2.csv"]
+
+
+@pytest.mark.parametrize("name", REFUSED)
+def test_the_server_refuses_what_validation_refuses(client, name):
+    with pytest.raises(APIError) as refused:
+        client.deploy(case(name, REFUSED[name]), validate=False)
+    assert refused.value.status == 400
+
+
+@pytest.mark.parametrize("name", ACCEPTED)
+def test_the_server_takes_what_validation_takes(client, name):
+    client.deploy(case(name, ACCEPTED[name]), validate=False)

@@ -151,7 +151,7 @@ def _register_node(
     """
     pipeline = _current_pipeline()
     pipeline._validate_refs(list(inputs))
-    map_refs = prepare_map(pipeline, config, map)
+    map_refs = prepare_map(pipeline, config, map, node_type, inputs)
     node_id = pipeline._allocate_node_id(name, node_key)
     pipeline._add_node(node_id, node_type, name, config)
 
@@ -384,6 +384,8 @@ def source_file(
     schema: Any = UNSET,
     conn_id: Any = UNSET,
     pool: Any = UNSET,
+    pick: Any = UNSET,
+    after_read: Any = UNSET,
 ) -> DatasetRef:
     """File source -- read CSV, JSON, Excel, or XML.
 
@@ -391,8 +393,32 @@ def source_file(
 
         with Pipeline("CSV Import") as p:
             data = source_file("Read users", path="/data/users.csv", format="csv")
+
+    ``pick="newest"`` makes the file name in ``path`` a pattern, and the run
+    reads the most recently modified file that matches. It fails when none
+    does.
+
+    ``after_read={"move_to": "archive/"}`` moves the file that was read to
+    that directory, written the way ``path`` is, once every node of the run
+    has succeeded, so the next run does not read it again::
+
+        source_file(
+            "Partner orders",
+            path="inbound/orders_*.csv",
+            conn_id="partner-sftp",
+            pick="newest",
+            after_read={"move_to": "archive/"},
+        )
+
+    Both need a server of version 0.29.0 or later; an older one would ignore
+    them, so deploy refuses it.
     """
-    optional: dict = {"schema": schema, "conn_id": conn_id}
+    optional: dict = {
+        "schema": schema,
+        "conn_id": conn_id,
+        "pick": pick,
+        "after_read": after_read,
+    }
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["pool"] = pool
     config = _build_config({"path": path, "format": format}, optional)
@@ -923,6 +949,7 @@ def sink_db(
     create_table: Any = UNSET,
     table_engine: Any = UNSET,
     pool: Any = UNSET,
+    map: Optional[Map] = None,
 ) -> NodeRef:
     """Database sink -- write a dataset to a table.
 
@@ -961,6 +988,10 @@ def sink_db(
             users = source_db("Extract", query="SELECT * FROM staging.users")
             sink_db("Write users", input=users, table="public.users",
                     mode="upsert", key_columns=["id"], conn_id="warehouse")
+
+    ``map=Map(over=input, group_by=...)`` writes one part of the input per
+    item (see :class:`brokoli.Map`). Each item commits on its own, so it
+    needs ``mode="upsert"`` and no ``create_table`` or ``truncate``.
     """
     optional: dict = {
         "conn_id": conn_id,
@@ -976,7 +1007,7 @@ def sink_db(
     optional["pool"] = pool
 
     config = _build_config({"table": table, "mode": mode}, optional)
-    return _register_node("sink_db", name, config, *_input_args(input), node_key=node_key)
+    return _register_node("sink_db", name, config, *_input_args(input), node_key=node_key, map=map)
 
 
 def sink_file(
@@ -992,6 +1023,7 @@ def sink_file(
     node_key: Optional[str] = None,
     conn_id: Any = UNSET,
     pool: Any = UNSET,
+    map: Optional[Map] = None,
 ) -> NodeRef:
     """File sink -- write data to a file as CSV, JSON or SQL.
 
@@ -1004,12 +1036,20 @@ def sink_file(
             data = source_db("Extract", query="SELECT * FROM reports")
             sink_file("Save report", input=data, path="/output/report.json",
                       format="json")
+
+    ``map=Map(over=input, group_by=...)`` writes one file per item (see
+    :class:`brokoli.Map`). ``path`` has to use the item's values::
+
+        sink_file("Per region", input=data, path="reports/${item.region}.csv",
+                  map=Map(over=data, group_by="region"))
     """
     optional: dict = {"compress": compress, "conn_id": conn_id}
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["pool"] = pool
     config = _build_config({"path": path, "format": format}, optional)
-    return _register_node("sink_file", name, config, *_input_args(input), node_key=node_key)
+    return _register_node(
+        "sink_file", name, config, *_input_args(input), node_key=node_key, map=map
+    )
 
 
 def sink_api(
@@ -1029,6 +1069,7 @@ def sink_api(
     timeout: Any = UNSET,
     node_key: Optional[str] = None,
     pool: Any = UNSET,
+    map: Optional[Map] = None,
 ) -> NodeRef:
     """API sink -- send data to an HTTP endpoint.
 
@@ -1054,6 +1095,10 @@ def sink_api(
     whose saved connection has credentials replaces ``auth_user``/
     ``auth_password`` on the outgoing request, the same precedence
     ``source_api`` already has.
+
+    ``map=Map(over=input, group_by=...)`` sends each item's rows in requests
+    of their own (see :class:`brokoli.Map`). ``${item.column}`` may be in the
+    url's path or query, a header's value and the ``body``.
     """
     optional: dict = {
         "body_template": body,
@@ -1066,7 +1111,7 @@ def sink_api(
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["pool"] = pool
     config = _build_config({"url": url, "method": method}, optional)
-    return _register_node("sink_api", name, config, *_input_args(input), node_key=node_key)
+    return _register_node("sink_api", name, config, *_input_args(input), node_key=node_key, map=map)
 
 
 # ===================================================================

@@ -82,6 +82,7 @@ with Pipeline(
 source_db("Name", query="SELECT ...", conn_id="pg", retries=3)
 source_api("Name", url="https://...", headers={...}, retries=3, timeout=30)
 source_file("Name", path="/data/input.csv", format="csv")
+source_file("Name", path="inbound/orders_*.csv", pick="newest", after_read={"move_to": "archive/"})
 
 # Processing
 transform("Name", input, rules=["drop_null(id)", "deduplicate(email)"])
@@ -105,6 +106,19 @@ dbt("Name", command="build", select="marts", conn_id="dwh")
 notify("Name", input, notify_type="slack", webhook_url="https://hooks.slack.com/...")
 wait("Name", condition="file_exists", path="/data/landing/*.csv")
 condition_node("Name", expression="row_count > 0")
+```
+
+#### Reading the newest file, and moving it aside
+
+`pick="newest"` makes the file name in `path` a pattern and reads the most
+recently modified match. `after_read={"move_to": "archive/"}` moves the file to
+that directory once every node of the run has succeeded, so the next run does
+not read it again. Both work on the server's data directories, over SFTP and in
+S3, Google Cloud Storage and Azure Blob Storage, and need server 0.29.0.
+
+```python
+source_file("Partner orders", path="inbound/orders_*.csv", conn_id="partner-sftp",
+            pick="newest", after_read={"move_to": "archive/"})
 ```
 
 #### Waiting without holding a slot
@@ -327,7 +341,7 @@ anything), so they aren't force-fit into one of the typed kinds.
 
 #### `map=Map(...)` — run a node once per item
 
-`code()`, `source_db()`, `source_api()` and a `@task` call take
+`code()`, `source_db()`, `source_api()`, the sinks and a `@task` call take
 `map=Map(over=...)`. The node then runs once per row of `over` instead of
 once over its whole input: each row is its own item, with its own status,
 items run in parallel, and the node's output is every item's output
@@ -361,12 +375,29 @@ with Pipeline("Orders per customer") as p:
 | `key` | The column that identifies each item, so retries and the run's item list use it. Values must be present and unique. Without it, items are numbered by position. |
 | `max_items` | The most items the node may fan out into; more fail the node. Server default 1000. |
 | `max_parallel` | How many items run at once. Server default 4. |
+| `group_by` | For sinks: the column, or list of columns, whose values split the input into items. Not with `key`. |
 | `on_item_failure` | `"fail"` (default) stops at the first failed item; `"continue"` runs all, then fails if any failed; `"skip"` leaves failed items out of the output. |
 
 In a mapped `code()` node or `@task`, `rows` holds exactly one row, the
 item. In a mapped `source_db()` query or `source_api()` request,
 `${item.column}` is replaced by the item's value: in SQL as a bound
 parameter, never pasted into the SQL text.
+
+A mapped sink writes its input in parts, one per value of `group_by`, or one
+per row without it. `over` is the sink's own input:
+
+```python
+    sink_file(
+        "Per region",
+        input=orders,
+        path="orders/${item.region}.csv",
+        map=Map(over=orders, group_by="region"),
+    )
+```
+
+`sink_file` needs an item value in `path`. `sink_api` takes them in the URL,
+header values and the body. `sink_db` takes none, and must be an upsert without
+`create_table` or `truncate`. Mapped sinks need server 0.29.0.
 
 Not to be confused with `@map`, which applies a function to each row
 inside one node: `Map` runs the whole node once per row, as its own
