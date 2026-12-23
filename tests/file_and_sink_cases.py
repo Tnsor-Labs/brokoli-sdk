@@ -35,7 +35,7 @@ REFUSED = {
     "pick of another kind": _file(pick="oldest"),
     "pattern in a directory": _file(pick="newest", path="in*/a.csv"),
     "pattern without a file name": _file(pick="newest", path="inbound/"),
-    "after_read with another setting": _file(after_read={"delete": True}),
+    "after_read with another setting": _file(after_read={"move_to": "archive/", "delete": True}),
     "after_read that is not an object": _file(after_read="archive/"),
     "move_to without a directory": _file(after_read={"move_to": " "}),
     "move_to above": _file(after_read={"move_to": "../archive"}),
