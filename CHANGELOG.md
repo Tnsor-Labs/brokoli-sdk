@@ -7,12 +7,16 @@ those are called out explicitly.
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-23
+
 ### Added
 
 - **Pipelines that make pipelines.** `apply_pipelines("Apply", rows)` creates,
   updates and retires pipelines to match the definitions in its input, one row
   per pipeline with a stable `key`. Deploy refuses a server that does not
-  advertise `pipeline-generators`.
+  advertise `pipeline-generators`, which is new in 0.30.0. With
+  `run_on_input_change=True` the generator also runs after another pipeline
+  writes a file or table it reads.
 
 - **Deploys no longer race.** Against a server that advertises
   `pipeline_upsert`, `Client.deploy` creates or replaces the pipeline with one
