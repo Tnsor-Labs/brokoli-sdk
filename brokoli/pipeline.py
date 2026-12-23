@@ -88,6 +88,7 @@ NODE_TYPE_CAPABILITIES: dict[str, list[str]] = {
     # (ADR-050 phase 2). "none" still yields a dataset-output port (empty),
     # so the capability holds regardless of collect mode.
     "group": ["compute", "dataset-output"],
+    "apply_pipelines": ["compute", "dataset-output"],
 }
 DEFAULT_CAPABILITIES: tuple[str, ...] = ("compute",)
 

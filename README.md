@@ -106,6 +106,7 @@ dbt("Name", command="build", select="marts", conn_id="dwh")
 notify("Name", input, notify_type="slack", webhook_url="https://hooks.slack.com/...")
 wait("Name", condition="file_exists", path="/data/landing/*.csv")
 condition_node("Name", expression="row_count > 0")
+apply_pipelines("Name", definitions, apply="review")
 ```
 
 #### Reading the newest file, and moving it aside
@@ -140,6 +141,50 @@ wait("Upstream done", condition="pipeline", pipeline_id="nightly-load")
 
 Durations take a Go duration string (`"90s"`, `"2h30m"`), a number of
 seconds, or a `datetime.timedelta`.
+
+#### Pipelines that make pipelines
+
+`apply_pipelines()` creates, updates and retires pipelines to match the rows it
+is given: one pipeline per customer, table or site. Each row has a `key` that
+names the pipeline from one run to the next, and its definition in `pipeline`.
+
+```python
+from brokoli import Pipeline, apply_pipelines, source_db, task
+
+with Pipeline("Shop loads", schedule="0 5 * * *") as p:
+    @task
+    def define(rows):
+        return [
+            {
+                "key": shop["id"],
+                "pipeline": {
+                    "name": f"Load {shop['name']}",
+                    "enabled": True,
+                    "schedule": "0 * * * *",
+                    "nodes": [
+                        {"id": "get", "type": "source_api", "name": "Orders",
+                         "config": {"url": shop["api_url"] + "/orders"}},
+                        {"id": "put", "type": "sink_db", "name": "Save",
+                         "config": {"conn_id": "warehouse", "table": f"orders_{shop['id']}"}},
+                    ],
+                    "edges": [{"from": "get", "to": "put"}],
+                },
+            }
+            for shop in rows
+        ]
+
+    shops = source_db("Shops", query="SELECT id, name, api_url FROM shops", conn_id="crm")
+    apply_pipelines("Apply", define(shops), apply="auto")
+```
+
+The definitions are made where the task runs. If this SDK is installed there,
+the task can build each one with `Pipeline` and return its `to_json()`.
+
+With `apply="review"`, the default, new pipelines start paused and later changes
+wait as change requests. A run acts with the permissions of whoever last saved
+the generator. The server's
+[generators guide](https://github.com/Tnsor-Labs/brokoli/blob/main/docs/generators.md)
+has the rules. Deploying needs a server that advertises `pipeline-generators`.
 
 #### Data contracts
 

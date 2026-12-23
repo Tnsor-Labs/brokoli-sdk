@@ -1410,6 +1410,55 @@ def wait(
     )
 
 
+def apply_pipelines(
+    name: str,
+    input: NodeRef,
+    apply: str = "review",
+    max_pipelines: Any = UNSET,
+    max_nodes: Any = UNSET,
+    allow_empty: Any = UNSET,
+    node_key: Optional[str] = None,
+) -> DatasetRef:
+    """Create, update and retire pipelines to match the definitions in *input*.
+
+    This makes the pipeline holding it a *generator*. *input* has one row for
+    each pipeline: a ``key`` that names it from one run to the next, and its
+    definition in ``pipeline``, in the form ``Pipeline.to_json()`` returns.
+    A pipeline whose key is no longer returned is paused and kept.
+
+    A run acts with the permissions of whoever last saved the generator.
+
+    Args:
+        apply: ``"review"`` creates new pipelines paused and proposes each
+            later change as a change request. ``"auto"`` applies them.
+        max_pipelines: The run fails when more are returned. The server's
+            default is 100, and its limit 1000.
+        max_nodes: The most nodes in each pipeline, up to 500.
+        allow_empty: Accept an input without rows, which retires every
+            pipeline this one made. Otherwise the run fails.
+
+    Returns:
+        A ref to a dataset saying what was done, with a row for each
+        pipeline: ``key``, ``pipeline_id``, ``name``, ``action``, ``detail``.
+
+    Example::
+
+        with Pipeline("Shop loads", schedule="0 5 * * *") as p:
+            shops = source_db("Shops", query="SELECT id, api_url FROM shops", conn_id="crm")
+            apply_pipelines("Apply", define(shops), apply="auto")
+
+        # where define is a @task returning
+        # [{"key": 42, "pipeline": {"name": "Load 42", "nodes": [...], "edges": [...]}}, ...]
+    """
+    config = _build_config(
+        {"apply": apply},
+        {"max_pipelines": max_pipelines, "max_nodes": max_nodes, "allow_empty": allow_empty},
+    )
+    return _register_node(
+        "apply_pipelines", name, config, input, ref_cls=DatasetRef, node_key=node_key
+    )
+
+
 def condition_node(
     name: str,
     expression: str = "",

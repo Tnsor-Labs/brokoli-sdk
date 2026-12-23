@@ -491,6 +491,20 @@ def _validate_wait(name: str, config: dict[str, Any], result: ValidationResult) 
             result.add_error(name, key, f"Wait {key} {value!r} must be a positive duration")
 
 
+def _validate_apply_pipelines(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    # Mirrors the server's parseApplyPipelinesConfig (engine/apply_pipelines.go).
+    if config.get("apply") not in (None, "", "review", "auto"):
+        result.add_error(name, "apply", f"apply is {config['apply']!r}; use 'review' or 'auto'")
+    for key, limit in (("max_pipelines", 1000), ("max_nodes", 500)):
+        value = config.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= limit:
+            result.add_error(name, key, f"{key} is {value!r}; use a whole number from 1 to {limit}")
+    if not isinstance(config.get("allow_empty", False), bool):
+        result.add_error(name, "allow_empty", "allow_empty must be True or False")
+
+
 _CONTRACT_IR_KEYS = ("ir_version", "contract", "input", "rules")
 
 
@@ -803,6 +817,7 @@ _NODE_VALIDATORS: dict[str, Callable[[str, dict[str, Any], ValidationResult], No
     "code": _validate_code,
     "bash": _validate_bash,
     "wait": _validate_wait,
+    "apply_pipelines": _validate_apply_pipelines,
     "contract_gate": _validate_contract_gate,
     "condition": _validate_condition,
     "sink_db": _validate_sink_db,
@@ -816,6 +831,13 @@ _NODE_VALIDATORS: dict[str, Callable[[str, dict[str, Any], ValidationResult], No
     "dataset_map": _validate_dataset_transform,
     "dataset_filter": _validate_dataset_transform,
 }
+
+
+def _contains_type(nodes: list[dict[str, Any]], node_type: str) -> bool:
+    """Whether *nodes*, or a group among them, holds a node of *node_type*."""
+    return any(
+        n.get("type") == node_type or _contains_type(n.get("nodes") or [], node_type) for n in nodes
+    )
 
 
 def _map_over_sources(config: dict[str, Any]) -> set[str]:
@@ -943,12 +965,23 @@ def validate_pipeline(
                 "inputs",
                 f"join requires exactly 2 inputs, got {indegree_by_node[nid]}",
             )
-        if ntype == "condition" and indegree_by_node[nid] != 1:
+        if ntype in ("condition", "apply_pipelines") and indegree_by_node[nid] != 1:
             result.add_error(
                 names_by_id[nid],
                 "inputs",
-                f"condition requires exactly 1 input, got {indegree_by_node[nid]}",
+                f"{ntype} requires exactly 1 input, got {indegree_by_node[nid]}",
             )
+    appliers = [
+        names_by_id[nid] for nid, ntype in types_by_id.items() if ntype == "apply_pipelines"
+    ]
+    if len(appliers) > 1:
+        result.add_error(
+            appliers[1],
+            "type",
+            "a pipeline can have one apply_pipelines node; each would retire what the other made",
+        )
+    if any(_contains_type(n.get("nodes") or [], "apply_pipelines") for n in data["nodes"]):
+        result.add_error("", "type", "an apply_pipelines node cannot be inside a group")
 
     # Edge direction, mirroring validateEdgeSemantics (engine/validate.go): a
     # sink/notify/migrate node produces nothing, so it cannot have an outgoing

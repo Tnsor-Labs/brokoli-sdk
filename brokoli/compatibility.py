@@ -49,6 +49,9 @@ RUNTIME_EXISTENCE_FEATURES = frozenset(
         # not run a group's subgraph at all, so a group pipeline must fail
         # closed rather than pass preflight against it.
         "mapped-groups",
+        # ADR-050 phase 4: a server without it cannot save what a generator
+        # returns, so every run of one would fail.
+        "pipeline-generators",
     }
 )
 
@@ -323,6 +326,8 @@ def required_execution_features(payload: dict[str, Any]) -> set[str]:
                 required.add("task-interface-v1")
             if "expansion" in config:
                 required.add("dynamic-expansion")
+            if node_type == "apply_pipelines":
+                required.add("pipeline-generators")
             if node_type == "group":
                 # ADR-050 phase 2: a group's own map block is run by the group
                 # executor, advertised as "mapped-groups" -- not the
