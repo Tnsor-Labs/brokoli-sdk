@@ -71,6 +71,7 @@ NODE_FACTORIES = {
     "dbt": "dbt",
     "notify": "notify",
     "wait": "wait",
+    "apply_pipelines": "apply_pipelines",
 }
 
 # Config keys whose factory argument has another name.

@@ -9,6 +9,11 @@ those are called out explicitly.
 
 ### Added
 
+- **Pipelines that make pipelines.** `apply_pipelines("Apply", rows)` creates,
+  updates and retires pipelines to match the definitions in its input, one row
+  per pipeline with a stable `key`. Deploy refuses a server that does not
+  advertise `pipeline-generators`.
+
 - **Deploys no longer race.** Against a server that advertises
   `pipeline_upsert`, `Client.deploy` creates or replaces the pipeline with one
   request instead of listing every pipeline first, and `brokoli deploy` creates

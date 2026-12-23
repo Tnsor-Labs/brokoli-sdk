@@ -46,6 +46,7 @@ from brokoli.nodes import (
     notify,
     condition_node,
     wait,
+    apply_pipelines,
     parallel,
     union,
 )
@@ -196,6 +197,7 @@ __all__ = [
     "migrate",
     "condition_node",
     "wait",
+    "apply_pipelines",
     "parallel",
     # Dataset-manifest combination (brokoli-sdk#2) -- see also
     # CollectionRef.collect(mode="union")
