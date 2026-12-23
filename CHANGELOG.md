@@ -17,6 +17,18 @@ those are called out explicitly.
   refuses a name that belongs to another `pipeline_id`. Older servers are
   deployed to as before.
 
+- **Read the newest file, and move it aside.** `source_file` takes
+  `pick="newest"`, which makes the file name in `path` a pattern, and
+  `after_read={"move_to": "archive/"}`, which moves the file once the whole run
+  has succeeded. Deploy refuses a server older than 0.29.0, which would ignore
+  both.
+
+- **Map a sink.** `sink_file`, `sink_api` and `sink_db` take `map=Map(...)`, and
+  `Map` takes `group_by`: each distinct value writes its own rows, such as one
+  file per region with `path="orders/${item.region}.csv"`. Validation refuses
+  what the server would, such as a path that is the same for every item or a
+  mapped `sink_db` that is not an upsert. Needs server 0.29.0.
+
 - **`group(...)`: map a whole subgraph over a collection.** A new context
   manager builds a named subgraph that runs once per item of the collection
   its `map` ranges over (ADR-050 phase 2, IR 2.3). Nodes created in its body

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import datetime
 import json
+import posixpath
 import re
 import urllib.error
 import urllib.request
 from typing import Any, Callable
 
+from brokoli.mapping import MAPPABLE_SINKS
 from brokoli.pagination import VALID_PAGINATION_STRATEGIES
 from brokoli.parsing import ParseError  # noqa: F401 — re-exported for consumers
 
@@ -194,6 +196,128 @@ def _validate_source_api(name: str, config: dict[str, Any], result: ValidationRe
 def _validate_source_file(name: str, config: dict[str, Any], result: ValidationResult) -> None:
     if not config.get("path"):
         result.add_error(name, "path", "Source File requires a 'path'")
+    _validate_file_pick(name, config, result)
+    _validate_after_read(name, config, result)
+
+
+def _validate_file_pick(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    """Mirrors core's ``filePickErrors`` (engine/file_pick.go)."""
+    pick = config.get("pick")
+    if pick is None or pick == "":
+        return
+    if pick != "newest":
+        result.add_error(name, "pick", f"pick {pick!r} is not supported: use 'newest'")
+        return
+    path = config.get("path")
+    # A variable's value is not known yet, and may hold a slash.
+    if not isinstance(path, str) or not path or "${" in path:
+        return
+    directory, _, pattern = path.rpartition("/")
+    if not pattern:
+        result.add_error(name, "path", f"path {path!r} ends in a slash: name the file to look for")
+    elif "*" in directory or "?" in directory:
+        result.add_error(
+            name,
+            "path",
+            f"path {path!r} has a wildcard in a directory: only the file name can be a pattern",
+        )
+
+
+def _validate_after_read(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    """Mirrors core's ``fileArchiveErrors`` (engine/file_archive.go)."""
+    after = config.get("after_read")
+    if after is None:
+        return
+    if not isinstance(after, dict) or set(after) - {"move_to"}:
+        result.add_error(
+            name, "after_read", 'after_read must be an object such as {"move_to": "archive/"}'
+        )
+        return
+    directory = after.get("move_to")
+    if not isinstance(directory, str) or not directory.strip():
+        result.add_error(
+            name, "after_read", "after_read.move_to must name the directory the file moves to"
+        )
+        return
+    directory, path = directory.strip(), config.get("path")
+    if ".." in directory.split("/"):
+        result.add_error(name, "after_read", "after_read.move_to: '..' is not allowed")
+    elif (
+        isinstance(path, str)
+        and path
+        and "${" not in directory + path
+        and _clean_dir(directory) == _clean_dir(posixpath.dirname(path))
+    ):
+        result.add_error(
+            name,
+            "after_read",
+            f"after_read.move_to {directory!r} is the directory the file is read from",
+        )
+
+
+def _clean_dir(path: str) -> str:
+    """``path`` as Go's ``path.Clean`` writes it: normpath keeps a leading
+    double slash, which that makes one."""
+    cleaned = posixpath.normpath(path or ".")
+    return cleaned[1:] if cleaned.startswith("//") else cleaned
+
+
+_ITEM_REFERENCE = re.compile(r"\$\{item\.[^}]*\}")
+
+
+def _item_reference_in(value: Any) -> bool:
+    """Whether a config value, or a key in it, has an ``${item.x}``."""
+    if isinstance(value, str):
+        return _ITEM_REFERENCE.search(value) is not None
+    if isinstance(value, dict):
+        return any(_item_reference_in(k) or _item_reference_in(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_item_reference_in(v) for v in value)
+    return False
+
+
+def _validate_mapped_sink(
+    name: str, node_type: str, config: dict[str, Any], result: ValidationResult
+) -> None:
+    """Mirrors core's ``mappedSinkErrors`` (engine/map_sink.go). Where a
+    sink_api may use an item's values is left to the server."""
+    used = [key for key, value in config.items() if key != "map" and _item_reference_in(value)]
+    if "map" not in config:
+        for key in used:
+            result.add_error(
+                name, key, f"${{item...}} in '{key}' needs map=Map(...): only an item has values"
+            )
+        return
+    if node_type == "sink_file":
+        if config.get("path") and "path" not in used:
+            result.add_error(
+                name,
+                "path",
+                "'path' is the same for every item, so each would write over the last; "
+                "put an item value in it, such as orders_${item.region}.csv",
+            )
+        for key in used:
+            if key != "path":
+                result.add_error(
+                    name, key, "On a mapped sink_file, ${item...} can only be in 'path'"
+                )
+    elif node_type == "sink_db":
+        if str(config.get("mode", "")).strip().lower() != "upsert":
+            result.add_error(
+                name,
+                "mode",
+                "A mapped sink_db needs mode='upsert': its items commit one by one, "
+                "so a resumed run writes some of them again",
+            )
+        for key in ("create_table", "truncate"):
+            if config.get(key) is True:
+                result.add_error(
+                    name, key, f"'{key}' cannot be used with map: every item would do it"
+                )
+        for key in used:
+            result.add_error(
+                name, key, "A sink_db takes no ${item...}: a table name cannot come from data"
+            )
 
 
 def _validate_transform(name: str, config: dict[str, Any], result: ValidationResult) -> None:
@@ -777,6 +901,8 @@ def validate_pipeline(
         validator = _NODE_VALIDATORS.get(ntype)
         if validator is not None:
             validator(name, config, result)
+        if ntype in MAPPABLE_SINKS:
+            _validate_mapped_sink(name, ntype, config, result)
         # retry_backoff is accepted on several node types; the engine
         # only implements these strategies.
         _validate_enum(name, config, "retry_backoff", _RETRY_BACKOFFS, result)

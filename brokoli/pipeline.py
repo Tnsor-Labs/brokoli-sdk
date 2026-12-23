@@ -2269,6 +2269,11 @@ class Pipeline:
                 "but only a nested group maps in this version. Map the whole "
                 "group instead, or move this node out of the group."
             )
+        if self._group_stack and "after_read" in config:
+            raise PipelineError(
+                f"Node {name!r} is inside a group and has after_read: each item "
+                "of the group would move the file. Read it outside the group."
+            )
         self._nodes[node_id] = {
             "id": node_id,
             "type": node_type,

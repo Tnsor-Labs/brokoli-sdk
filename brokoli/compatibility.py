@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 import warnings
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from brokoli.exceptions import CompatibilityError
 
@@ -223,6 +223,14 @@ def fetch_server_capabilities(
 _UNLISTED_NODE_TYPES = frozenset({"task"})
 
 
+def _all_nodes(nodes: Any) -> Iterator[dict[str, Any]]:
+    """Every node, with those inside groups."""
+    for node in nodes or []:
+        if isinstance(node, dict):
+            yield node
+            yield from _all_nodes(node.get("nodes"))
+
+
 def node_type_problems(payload: dict[str, Any], capabilities: ServerCapabilities) -> list[str]:
     """Why the server would refuse the pipeline's node types, if it would.
 
@@ -253,6 +261,19 @@ def node_type_problems(payload: dict[str, Any], capabilities: ServerCapabilities
             problems.append(
                 f"this server does not know the {node_type} node type; upgrade the server"
             )
+    # A server from before these ignores them: it would look for a file named
+    # like the pattern, or leave the file for the next run to read again. They
+    # arrived in the same release as pipeline_upsert (0.29.0).
+    if not capabilities.pipeline_upsert:
+        for option in ("pick", "after_read"):
+            if any(
+                option in (node.get("config") or {})
+                for node in _all_nodes(payload.get("nodes"))
+                if node.get("type") == "source_file"
+            ):
+                problems.append(
+                    f"this server ignores {option} on source_file nodes; upgrade it to 0.29.0"
+                )
     if capabilities.map_node_types is not None:
         mappable = set(capabilities.map_node_types)
         for node_type in sorted(mapped - mappable):
