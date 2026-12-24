@@ -1494,14 +1494,19 @@ def call(
     The called pipeline has a run of its own. This node fails when that run
     fails, is cancelled, or has not finished after 24 hours. It returns one row
     with ``child_run_id``, ``pipeline_id`` and ``status``, and not the data
-    of the run. It takes no input.
+    of the run.
+
+    A node before it only orders it: ``a >> call(...)`` starts the pipeline when
+    ``a`` has succeeded, and passes nothing on. That, and a call without any
+    edge in a pipeline of several nodes, need server 0.32.
 
     Example::
 
         with Pipeline("Nightly", schedule="0 2 * * *") as p:
             regions = call("Load regions", "load-regions")
             orders = call("Load orders", "load-orders", params={"date": "${run.date}"})
-            (regions | orders) >> refresh()
+            report = call("Build report", "build-report")
+            (regions | orders) >> report
     """
     if isinstance(pipeline, Pipeline):
         pipeline = pipeline.pipeline_id

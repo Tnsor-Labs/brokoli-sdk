@@ -30,6 +30,10 @@ VALID_JOIN_COLLISION_POLICIES = {"error", "prefix", "alias"}
 # exactly as the server leaves it out.
 _NO_OUTGOING_EDGE_TYPES = {"sink_file", "sink_db", "sink_api", "notify", "migrate"}
 
+# A pipeline of several nodes may hold these without an edge. The server
+# accepts a call so since 0.32.
+_STANDALONE_TYPES = {"migrate", "call"}
+
 
 class ValidationIssue:
     """A single validation issue."""
@@ -1090,6 +1094,8 @@ def validate_pipeline(
         if (
             to_id in caps_by_id
             and "source" in caps_by_id[to_id]
+            # An edge into a call orders it, since server 0.32.
+            and types_by_id[to_id] != "call"
             and from_id not in _map_over_sources(config_by_id.get(to_id, {}))
         ):
             result.add_error(
@@ -1101,7 +1107,7 @@ def validate_pipeline(
 
     if len(node_ids) > 1:
         for nid in node_ids:
-            if nid not in touched and types_by_id.get(nid) != "migrate":
+            if nid not in touched and types_by_id.get(nid) not in _STANDALONE_TYPES:
                 result.add_error(
                     names_by_id[nid],
                     "edges",
@@ -1143,7 +1149,7 @@ def validate_pipeline(
 
     if len(data["nodes"]) > 1:
         for node in data["nodes"]:
-            if node["id"] not in connected:
+            if node["id"] not in connected and node["type"] not in _STANDALONE_TYPES:
                 result.add_warning(node["name"], "edges", "Node is disconnected from the DAG")
 
     # Server-side validation (conn_id existence)
