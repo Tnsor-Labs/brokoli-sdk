@@ -110,7 +110,9 @@ def _resolve_target(
     if server is None:
         server = os.getenv("BROKOLI_SERVER") or default_server
     if not server:
-        raise DeployError(operation, 0, "no server: pass --server or --env <name>, or set BROKOLI_SERVER")
+        raise DeployError(
+            operation, 0, "no server: pass --server or --env <name>, or set BROKOLI_SERVER"
+        )
     auth = _auth_header_from_args(args)
     if not auth and env_cfg.get("token_env"):
         token = os.getenv(str(env_cfg["token_env"]), "")
