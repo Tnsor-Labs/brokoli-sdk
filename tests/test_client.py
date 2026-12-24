@@ -127,6 +127,12 @@ class TestRuns:
         self._client(server).run("orders", parameters={"days": 7, "region": "eu"})
         assert FakeBrokoli.triggered[0]["body"] == {"parameters": {"days": 7, "region": "eu"}}
 
+    def test_a_value_that_json_does_not_have_is_sent_typed(self, server):
+        self._client(server).run("orders", parameters={"id": 2**53})
+        assert FakeBrokoli.triggered[0]["body"] == {
+            "parameters": {"id": {"$bptd": "int64", "value": "9007199254740992"}}
+        }
+
     def test_wait_reaches_terminal(self, server):
         client = self._client(server)
         run = client.run("orders")

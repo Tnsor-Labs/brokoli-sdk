@@ -28,6 +28,8 @@ import typing
 import warnings
 from typing import Any, Callable, Optional
 
+from brokoli.typed_values import typed_value
+
 
 class InferredInterface(typing.NamedTuple):
     """Result of inferring a task's row schema and parameters.
@@ -259,7 +261,7 @@ def infer_task_interface(func: Callable) -> InferredInterface:
             parameters[param.name] = {
                 "type": param_type,
                 "required": False,
-                "default": param.default,
+                "default": typed_value(param.default, param.name),
             }
 
     return InferredInterface(node_interface=node_interface, parameters=parameters)

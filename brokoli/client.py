@@ -43,6 +43,7 @@ import urllib.request
 from typing import Any
 
 from brokoli.exceptions import BrokoliError, ValidationError
+from brokoli.typed_values import typed_value
 
 #: Run statuses the server treats as terminal. ``Run.wait`` returns when
 #: the run reaches any of these.
@@ -664,6 +665,8 @@ class Client:
         ``parameters`` are the ones the pipeline declares, such as the
         keyword arguments of a ``@task``: the server checks them against the
         declaration and refuses the run if one is missing or has another type.
+        A ``Decimal``, ``date``, ``datetime``, ``timedelta`` or ``bytes`` can be
+        given as it is.
 
         ``pipeline`` is an internal id, logical pipeline_id, name, or an
         authored ``Pipeline`` object (its pipeline_id/name resolves).
@@ -676,7 +679,9 @@ class Client:
         if params:
             body["params"] = params
         if parameters:
-            body["parameters"] = parameters
+            body["parameters"] = {
+                name: typed_value(value, name) for name, value in parameters.items()
+            }
         response = self._request("POST", f"/api/pipelines/{remote['id']}/run", body=body)
         return Run(self, _extract_run_id(response))
 

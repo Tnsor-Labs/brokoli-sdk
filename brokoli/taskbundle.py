@@ -35,8 +35,12 @@ import os
 import sys
 import sysconfig
 import tarfile
+import warnings
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
+
+from brokoli.interface_inference import infer_task_interface
+from brokoli.typed_values import typed_arguments_source
 
 # Format value the task_bundle IR reference must equal (core taskbundle.Format).
 FORMAT = "task-bundle/1"
@@ -500,7 +504,7 @@ def _ensure_package_chain(files: dict[str, str], root: str, rel: str) -> None:
             _add_module_file(files, root, pkg_init)
 
 
-def _entry_source(import_line: str, func_name: str) -> str:
+def _entry_source(import_line: str, func_name: str, typed_arguments: str) -> str:
     """The generated entry module: import the author's function, then run
     it under the exact wrapper contract (rows in, ``output_data`` out) a
     bare code node's script obeys -- the same template, with the import
@@ -510,6 +514,7 @@ def _entry_source(import_line: str, func_name: str) -> str:
     return TASK_WRAPPER_TEMPLATE.format(
         func_source=f"from {import_line} import {func_name}",
         func_name=func_name,
+        typed_arguments=typed_arguments,
     )
 
 
@@ -565,7 +570,11 @@ def package_task_project(
 
     dotted = _module_default(entry_rel)
     entry = ENTRY
-    entry_source = _entry_source(dotted, func.__name__)
+    with warnings.catch_warnings():
+        # The task's own inference warns about a type it cannot map.
+        warnings.simplefilter("ignore")
+        parameters = infer_task_interface(func).parameters
+    entry_source = _entry_source(dotted, func.__name__, typed_arguments_source(parameters))
     files[entry] = entry_source
 
     source_digest = digest_bytes(
