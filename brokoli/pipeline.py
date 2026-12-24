@@ -14,8 +14,10 @@ import re
 import textwrap
 from typing import Any, Callable, Iterable, Iterator, Optional
 
+from brokoli.dependencies import Dependency, pipeline_reference
 from brokoli.exceptions import PipelineError
 from brokoli.mapping import Map, prepare_map
+from brokoli.resources import ResourceRef
 from brokoli.sentinel import UNSET
 
 # --- Layout constants ---
@@ -91,7 +93,30 @@ NODE_TYPE_CAPABILITIES: dict[str, list[str]] = {
     "apply_pipelines": ["compute", "dataset-output"],
     "call": ["source", "dataset-output"],
 }
+# Every node type of the server itself. Any other is a plugin's.
+NODE_TYPES = frozenset(NODE_TYPE_CAPABILITIES) | {
+    "code",
+    "condition",
+    "join",
+    "notify",
+    "quality_check",
+    "sql_generate",
+    "task",
+    "transform",
+}
 DEFAULT_CAPABILITIES: tuple[str, ...] = ("compute",)
+
+
+def text_params(params: "dict[str, Any] | None") -> dict[str, str]:
+    """``params`` as the text that ``${param.name}`` reads."""
+    return {
+        k: v.ir_value()
+        if isinstance(v, ResourceRef)
+        else v
+        if isinstance(v, str)
+        else json.dumps(v, default=str)
+        for k, v in (params or {}).items()
+    }
 
 
 def _capabilities_for(node_type: str) -> list[str]:
@@ -1975,7 +2000,7 @@ class Pipeline:
         schedule_timezone: str = "",
         catch_up: bool | None = None,
         sla: str = "",
-        depends_on: list[str] | None = None,
+        depends_on: "list[str | Pipeline | Dependency] | None" = None,
         tags: list[str] | None = None,
         webhook: bool = False,
         max_retries: int | None = None,
@@ -1984,6 +2009,8 @@ class Pipeline:
         on_success: "str | dict[str, Any] | None" = None,
         on_failure: "str | dict[str, Any] | None" = None,
         on_node_failure: "str | dict[str, Any] | None" = None,
+        params: "dict[str, Any] | None" = None,
+        enabled: bool = True,
     ) -> None:
         # Serialize-or-reject (brokoli-sdk#23 M2): these were accepted
         # for years and silently dropped from the compiled IR. The server
@@ -2022,7 +2049,16 @@ class Pipeline:
         self.on_success = _coerce_hook("on_success", on_success)
         self.on_failure = _coerce_hook("on_failure", on_failure)
         self.on_node_failure = _coerce_hook("on_node_failure", on_node_failure)
-        self.depends_on: list[str] = depends_on or []
+        # A plain name is a gate on success. Anything else is a rule.
+        self.depends_on: list[str] = []
+        self.dependency_rules: list[dict[str, Any]] = []
+        for upstream in depends_on or []:
+            if isinstance(upstream, Dependency):
+                self.dependency_rules.append(upstream.to_rule())
+            else:
+                self.depends_on.append(pipeline_reference(upstream))
+        self.params = text_params(params)
+        self.enabled = enabled
 
         # SLA: "07:30 America/New_York" -> deadline + timezone
         self.sla_deadline: str = ""
@@ -2395,7 +2431,7 @@ class Pipeline:
             "name": self.name,
             "description": self.description,
             "schedule": self.schedule,
-            "enabled": True,
+            "enabled": self.enabled,
             "ir_version": (
                 MAPPED_GROUPS_IR_VERSION
                 if has_group
@@ -2414,6 +2450,11 @@ class Pipeline:
             "tags": self.tags,
             "depends_on": self.depends_on,
         }
+
+        if self.dependency_rules:
+            result["dependency_rules"] = copy.deepcopy(self.dependency_rules)
+        if self.params:
+            result["params"] = dict(self.params)
 
         if self.schedule_timezone:
             result["schedule_timezone"] = self.schedule_timezone

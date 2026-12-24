@@ -65,7 +65,8 @@ with Pipeline(
     description="...",
     schedule="0 6 * * *",          # cron expression
     sla="07:30 America/New_York",  # must finish by this time
-    depends_on=["other_pipeline"], # wait for upstream
+    depends_on=["other-pipeline"], # runs only after its last run succeeded
+    params={"region": "emea"},     # defaults of ${param.region}
     tags=["etl", "production"],
     catch_up=True,                 # backfill missed runs
     webhook=True,                  # enable HTTP trigger
@@ -75,6 +76,23 @@ with Pipeline(
 ) as p:
     ...
 ```
+
+`depends_on` takes the `pipeline_id` of another pipeline, or the `Pipeline`
+itself. A `Dependency` says more, such as to start this pipeline when the other
+one finishes:
+
+```python
+from datetime import timedelta
+from brokoli import Dependency, Pipeline
+
+Pipeline("Report", depends_on=[
+    Dependency("orders", trigger=True),
+    Dependency("rates", within=timedelta(hours=24)),
+])
+```
+
+A server before 0.32.0 finds an upstream only by the id it gave it, which is in
+the pipeline's URL.
 
 ### Nodes
 
@@ -110,6 +128,9 @@ wait("Name", condition="file_exists", path="/data/landing/*.csv")
 condition_node("Name", expression="row_count > 0")
 apply_pipelines("Name", definitions, apply="review")
 call("Name", "other-pipeline", params={"day": "${run.date}"})
+
+# Run a node that a plugin on the server provides
+plugin("Name", "source_acme", stream="orders", config={"region": "emea"})
 ```
 
 #### Reading the newest file, and moving it aside

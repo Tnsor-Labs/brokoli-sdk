@@ -137,6 +137,15 @@ class AsyncClient:
             self._sync.deploy, pipeline, validate=validate, allow_legacy_server=allow_legacy_server
         )
 
+    async def request(self, method: str, path: str, body: Any = None) -> Any:
+        return await asyncio.to_thread(self._sync.request, method, path, body)
+
+    async def enable_pipeline(self, pipeline: Any) -> None:
+        await asyncio.to_thread(self._sync.enable_pipeline, pipeline)
+
+    async def disable_pipeline(self, pipeline: Any) -> None:
+        await asyncio.to_thread(self._sync.disable_pipeline, pipeline)
+
     async def delete_pipeline(self, pipeline: Any) -> None:
         await asyncio.to_thread(self._sync.delete_pipeline, pipeline)
 

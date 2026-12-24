@@ -25,6 +25,17 @@ those are called out explicitly.
   replaces one, `test_connection()` connects with it from the server, and
   `set_variable()` sets what `${var.name}` reads. Each has its list and delete,
   and its twin on `AsyncClient`.
+- **Dependencies with rules.** `depends_on` also takes a `Pipeline`, and a
+  `Dependency`, which can start the pipeline (`trigger=True`, and
+  `when_paused=True` for one that is not enabled), wait for a run that failed, or
+  limit how old the run may be (`within=`). Naming an upstream by its
+  `pipeline_id` needs server 0.32.0.
+- **`Pipeline(params=...)`** sets the defaults of `${param.name}`, and
+  `Pipeline(enabled=False)` deploys a pipeline paused.
+- **`plugin()` uses a node type that a plugin provides.** The deploy check refused
+  such types as unknown to the server.
+- **`Client.enable_pipeline()`, `disable_pipeline()` and `request()`**, the last one
+  for the API calls without a method of their own.
 - **`Pipeline(on_node_failure=...)`** calls a URL each time a node fails.
 - **`sink_file(format="sql")` takes `table`, `dialect`, `create_table` and
   `batch_size`.** The server read them, and the SDK had no parameter for them.

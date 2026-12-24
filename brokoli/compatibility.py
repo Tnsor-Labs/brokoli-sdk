@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Iterator
 
 from brokoli.exceptions import CompatibilityError
+from brokoli.pipeline import NODE_TYPES
 
 REQUEST_TIMEOUT = 10
 LEGACY_STATUS_CODES = {404, 405}
@@ -271,7 +272,9 @@ def node_type_problems(payload: dict[str, Any], capabilities: ServerCapabilities
         elif (
             capabilities.node_types is not None
             and node_type not in capabilities.node_types
-            and node_type not in _UNLISTED_NODE_TYPES
+            # A plugin's type is not listed either; the server refuses the
+            # pipeline when the plugin is not installed.
+            and node_type in NODE_TYPES - _UNLISTED_NODE_TYPES
         ):
             problems.append(
                 f"this server does not know the {node_type} node type; upgrade the server"
