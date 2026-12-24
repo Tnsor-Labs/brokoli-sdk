@@ -453,10 +453,8 @@ def _parse_transform_rules(rules: list) -> list:
     requires mapping" at run time from a worker pod log they can't
     easily reach.
 
-    String rules are passed through as legacy "expression" rules
-    unchanged — several existing tests rely on this shape. Note
-    that these do NOT actually execute on the backend today; that's
-    a separate known issue.
+    A string becomes an "expression" rule, which the server does not
+    have: validation refuses it, and a deploy with it.
     """
     parsed: list = []
     for i, rule in enumerate(rules):
@@ -527,11 +525,13 @@ def transform(
 
         rename / rename_columns  -> {"mapping": {"old": "new", ...}}
         drop_columns             -> {"columns": ["col1", "col2"]}
+        apply_function           -> {"column": "name", "function": "trim"}
         add_column               -> {"name": "x", "expression": "a + b"}
         filter_rows              -> {"condition": "col > 0"}
         replace_values           -> {"column": "status", "mapping": {"a": "b"}}
-        sort                     -> {"column": "col", "ascending": true}
-        deduplicate              -> {"columns": ["id"]}  (optional)
+        sort                     -> {"columns": ["col"], "ascending": True}
+                                    (the largest first without ascending)
+        deduplicate              -> {"columns": ["id"]}
         aggregate                -> {"group_by": ["k"],
                                      "agg_fields": [{"column": "v",
                                                      "function": "sum"}]}

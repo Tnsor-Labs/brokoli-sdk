@@ -324,11 +324,55 @@ def _validate_mapped_sink(
             )
 
 
+# What each transform rule needs, as the server's transformRuleRequirements
+# (engine/transform_requirements.go) has it. "a|b" is either of the two.
+_TRANSFORM_RULES: dict[str, tuple[str, ...]] = {
+    "rename_columns": ("mapping",),
+    "rename": ("mapping",),
+    "add_column": ("name", "expression"),
+    "project": ("projections", "expression_version"),
+    "projection": ("projections", "expression_version"),
+    "filter_rows": ("condition",),
+    "filter": ("condition",),
+    "filter_native": ("predicate", "expression_version"),
+    "apply_function": ("column", "function"),
+    "function": ("column", "function"),
+    "replace_values": ("column", "mapping"),
+    "replace": ("column", "mapping"),
+    "drop_columns": ("columns",),
+    "drop": ("columns",),
+    "sort": ("columns",),
+    "deduplicate": ("columns",),
+    "dedup": ("columns",),
+    "aggregate": ("group_by", "agg_fields|aggregations"),
+    "agg": ("group_by", "agg_fields|aggregations"),
+}
+
+
 def _validate_transform(name: str, config: dict[str, Any], result: ValidationResult) -> None:
-    if not config.get("rules"):
+    rules = config.get("rules")
+    if not rules:
         result.add_warning(
             name, "rules", "Transform has no rules — will pass data through unchanged"
         )
+        return
+    for i, rule in enumerate(rules, start=1):
+        kind = rule.get("type")
+        needs = _TRANSFORM_RULES.get(kind)
+        if needs is None:
+            result.add_error(
+                name,
+                "rules",
+                f"rule {i}: the server has no transform rule {kind!r}. "
+                f"It has {', '.join(sorted(_TRANSFORM_RULES))}",
+            )
+            continue
+        for need in needs:
+            if not any(rule.get(field) for field in need.split("|")):
+                result.add_error(name, "rules", f"rule {i} ({kind}) requires {need.split('|')[0]}")
+        for field in ("columns", "group_by"):
+            if isinstance(rule.get(field), str):
+                result.add_error(name, "rules", f"rule {i} ({kind}): {field} must be a list")
 
 
 def _validate_quality_check(name: str, config: dict[str, Any], result: ValidationResult) -> None:

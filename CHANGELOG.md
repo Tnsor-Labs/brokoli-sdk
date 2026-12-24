@@ -53,6 +53,9 @@ those are called out explicitly.
 
 ### Fixed
 
+- **Transform rules are checked before the deploy.** `brokoli validate` accepted
+  a rule that the server does not have, such as `select_columns` or a rule given
+  as a string, and a rule without what it needs. The server refused the pipeline.
 - **A `@task` with types in its signature runs.** `def clean(rows: list[Order])`
   was deployed and then failed with `name 'Order' is not defined`, unless the
   server had Python 3.14. The same was true of a default that uses a name of the

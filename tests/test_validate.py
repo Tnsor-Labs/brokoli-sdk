@@ -592,7 +592,7 @@ class TestValidateFullPipeline:
     def test_complete_valid_pipeline(self):
         with Pipeline("revenue", schedule="0 6 * * *", sla="07:30 UTC") as p:
             orders = source_db("Orders", query="SELECT * FROM orders", conn_id="prod")
-            cleaned = transform("Clean", orders, rules=["drop_null(id)"])
+            cleaned = transform("Clean", orders, rules=[{"type": "deduplicate", "columns": ["id"]}])
             checked = quality_check("QC", cleaned, rules=["unique(id)"])
             checked >> sink_db("DWH", table="fact_orders", conn_id="dwh")
         vr = validate_pipeline(p)
@@ -697,3 +697,27 @@ def test_sink_file_warns_when_the_extension_and_the_format_disagree(path, option
     result = validate_pipeline(p)
     assert result.valid
     assert [w.field for w in result.warnings if w.node_name == "Out"] == ["format"] * warned
+
+
+@pytest.mark.parametrize(
+    ("rule", "problem"),
+    [
+        ({"type": "select_columns", "columns": ["a"]}, "no transform rule 'select_columns'"),
+        ("drop_null(id)", "no transform rule 'expression'"),
+        ({"type": "sort", "column": "a"}, "rule 1 (sort) requires columns"),
+        ({"type": "sort", "columns": "a"}, "columns must be a list"),
+        ({"type": "aggregate", "group_by": ["a"]}, "requires agg_fields"),
+        ({"type": "add_column", "name": "a"}, "requires expression"),
+        ({"type": "agg", "group_by": ["a"], "aggregations": [{"column": "b", "function": "sum"}]}, None),
+        ({"type": "sort", "columns": ["a"], "ascending": True}, None),
+    ],
+)
+def test_a_transform_rule_is_checked_as_the_server_does(rule, problem):
+    with Pipeline("rules") as p:
+        rows = source_api("Rows", url="https://example.com/rows")
+        transform("Shape", rows, rules=[rule])
+    errors = [str(e) for e in validate_pipeline(p).errors]
+    if problem is None:
+        assert errors == []
+    else:
+        assert len(errors) == 1 and problem in errors[0]
