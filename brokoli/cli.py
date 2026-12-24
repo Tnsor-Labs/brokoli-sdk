@@ -23,6 +23,7 @@ from brokoli import device
 from brokoli.compatibility import preflight_server_compatibility, upsert_path
 from brokoli.exceptions import CompatibilityError, DeployError, ValidationError
 from brokoli.ir import canonical_json, diff_ir, ir_digest, normalize_ir
+from brokoli.watch import watch
 
 REQUEST_TIMEOUT = 10
 
@@ -323,9 +324,24 @@ def _upsert_pipeline(
         print(f"    SLA: {pipeline.sla_deadline} {pipeline.sla_timezone}")
 
 
+def _options_of(args: argparse.Namespace) -> list[str]:
+    """The options of a ``deploy --watch``, for each deploy that it runs."""
+    options = []
+    for name, value in vars(args).items():
+        if not value or name in ("command", "file", "func", "watch"):
+            continue
+        flag = "--" + name.replace("_", "-")
+        options.append(flag if value is True else f"{flag}={value}")
+    return options
+
+
 def deploy(args: argparse.Namespace) -> None:
     """Deploy pipeline(s) to a Brokoli server."""
     from brokoli.validation import validate_pipeline
+
+    if getattr(args, "watch", False):
+        watch(Path(args.file), _options_of(args))
+        return
 
     server, auth_header = _resolve_target(args, "deploy")
     skip_validation: bool = getattr(args, "skip_validation", False)
@@ -1405,6 +1421,11 @@ def main() -> None:
         "--allow-legacy-server",
         action="store_true",
         help="Allow a trusted server that predates capability negotiation",
+    )
+    dp.add_argument(
+        "--watch",
+        action="store_true",
+        help="Stay running, and deploy again whenever a file is saved",
     )
     dp.set_defaults(func=deploy)
 
