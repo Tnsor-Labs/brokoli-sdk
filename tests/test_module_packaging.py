@@ -44,6 +44,7 @@ class TestNoExternalReferences:
         expected_script = TASK_WRAPPER_TEMPLATE.format(
             func_source=_extract_func_source(fx.clean_no_refs),
             func_name="clean_no_refs",
+            typed_arguments="",
         )
         assert config["script"] == expected_script
         assert "package" not in config

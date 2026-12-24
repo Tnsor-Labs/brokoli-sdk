@@ -43,7 +43,20 @@ those are called out explicitly.
   `sink_file("Out", path="out.json")` writes CSV, because `format` is `"csv"`
   unless you set it.
 
+- **Parameters can be dates, decimals and large numbers.** `client.run("orders",
+  parameters={"since": date(2026, 12, 1), "limit": Decimal("9.99")})` sends a
+  `date`, `datetime`, `timedelta`, `Decimal`, `bytes` or a whole number past 2^53
+  as the server expects it. The same types work as the default of a `@task`
+  argument, and the task receives them as Python values, not as text or as the
+  object they travel in.
+
 ### Fixed
+
+- **A `@task` with types in its signature runs.** `def clean(rows: list[Order])`
+  was deployed and then failed with `name 'Order' is not defined`, unless the
+  server had Python 3.14. The same was true of a default that uses a name of the
+  module, such as `limit=MAX_ROWS`: that name is now part of the task, or the
+  pipeline is refused with the reason when it cannot be.
 
 - **The README's examples work.** It taught `{{ ds }}` references, which the
   server does not replace (`${run.date}` is the one it does), functions as

@@ -12,13 +12,17 @@ import inspect
 import json
 import re
 import textwrap
-from typing import Any, Callable, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
 
 from brokoli.dependencies import Dependency, pipeline_reference
 from brokoli.exceptions import PipelineError
 from brokoli.mapping import Map, prepare_map
 from brokoli.resources import ResourceRef
 from brokoli.sentinel import UNSET
+from brokoli.typed_values import typed_arguments_source
+
+if TYPE_CHECKING:
+    from brokoli.interface_inference import InferredInterface
 
 # --- Layout constants ---
 LAYOUT_X_GAP: int = 280
@@ -156,7 +160,7 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
     import inspect as _bk_inspect
     _bk_rows_types = (list, type(rows))
     _bk_supplied = globals().get("parameters") or {{}}
-    _bk_names = list(_bk_inspect.signature({func_name}).parameters)[1:]
+    {typed_arguments}_bk_names = list(_bk_inspect.signature({func_name}).parameters)[1:]
     _task_result = {func_name}(
         rows, **{{_k: _bk_supplied[_k] for _k in _bk_names if _k in _bk_supplied}}
     )
@@ -348,6 +352,53 @@ def _decorator_refs(func: Callable) -> list[str]:
         if isinstance(node, ast.Name) and not hasattr(builtins, node.id):
             names.append(node.id)
     return names
+
+
+def _default_refs(func: Callable) -> list[str]:
+    """Names that *func*'s default values refer to (``day=date(2026, 1, 1)`` ->
+    ``date``). They are evaluated where the ``def`` stands, not in the
+    function's code object, so they never appear in co_names either.
+    """
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    except (OSError, TypeError, SyntaxError):
+        return []
+    if not tree.body or not isinstance(tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
+    args = tree.body[0].args
+    names: list[str] = []
+    for default in [*args.defaults, *args.kw_defaults]:
+        if default is None:  # a keyword-only argument without a default
+            continue
+        nodes = list(ast.walk(default))
+        # The names a lambda or a comprehension binds are its own.
+        bound = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        bound |= {n.arg for n in nodes if isinstance(n, ast.arg)}
+        names.extend(
+            n.id
+            for n in nodes
+            if isinstance(n, ast.Name) and n.id not in bound and not hasattr(builtins, n.id)
+        )
+    return names
+
+
+def _has_annotations(source: str) -> bool:
+    """Whether a function in *source* has a type in its signature."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and (
+            node.returns is not None
+            or any(
+                isinstance(arg, ast.arg) and arg.annotation is not None
+                for arg in ast.walk(node.args)
+            )
+        )
+        for node in ast.walk(tree)
+    )
 
 
 def _extract_func_source(
@@ -638,7 +689,8 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
     relative_errors: list[str] = []
 
     def visit(fn: Callable, with_decorators: bool = False) -> None:
-        names = list(_external_refs(fn))
+        defaults = _default_refs(fn)
+        names = [*_external_refs(fn), *defaults]
         if with_decorators:
             names.extend(_decorator_refs(fn))
         for name in names:
@@ -654,7 +706,10 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
                 # Not resolvable at module scope from here (e.g. a plain
                 # attribute-access name that happens to share co_names, or
                 # a name that's simply undefined -- not this pass's job to
-                # invent a value for it).
+                # invent a value for it). A default value is different: its
+                # names are exact, so this one is local to an enclosing scope.
+                if name in defaults:
+                    errors.append(name)
                 continue
             value = module_globals[name]
             if value is func:
@@ -719,7 +774,13 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
         set(included_imports) | set(included_constants) | set(included_functions)
     )
     requires = _external_import_roots(set(included_imports.values()))
-    return "\n".join(parts), included_names, requires
+    source = "\n".join(parts)
+    if _has_annotations(source):
+        # The types in a signature, such as a TypedDict for the rows, describe
+        # the task to the server and are not part of the script. Without this
+        # line, Python before 3.14 looks them up when it reaches the ``def``.
+        source = "from __future__ import annotations\n" + source
+    return source, included_names, requires
 
 
 def _package_task_module(func: Callable) -> tuple[str, list[str], list[str]]:
@@ -1301,6 +1362,7 @@ class _TaskWrapper:
         # defaults/annotations still runs independently either way -- see
         # _resolve_interface_and_parameters.
         self._interface_override = interface
+        self._inferred: "Optional[InferredInterface]" = None
         self.__wrapped__ = func
         self.__name__ = func.__name__
         # Cache of the node created by the zero-arg "auto-call" path (used
@@ -1311,6 +1373,15 @@ class _TaskWrapper:
         # populate or consult this cache.
         self._auto_ref: Optional[NodeRef] = None
 
+    def _inferred_interface(self) -> "InferredInterface":
+        """What the function's signature says, read once: a type that cannot be
+        mapped is warned about once, not for each use."""
+        from brokoli.interface_inference import infer_task_interface
+
+        if self._inferred is None:
+            self._inferred = infer_task_interface(self._func)
+        return copy.deepcopy(self._inferred)
+
     def _resolve_interface_and_parameters(self) -> Optional[dict[str, Any]]:
         """Resolve this task's node interface (explicit override or
         inferred) and merge any inferred keyword parameters into the
@@ -1319,9 +1390,7 @@ class _TaskWrapper:
         wrapper (re-called with different inputs) each get their own
         inference pass, matching how config/script are already rebuilt
         per call."""
-        from brokoli.interface_inference import infer_task_interface
-
-        inferred = infer_task_interface(self._func)
+        inferred = self._inferred_interface()
         for param_name, declaration in inferred.parameters.items():
             self._pipeline._merge_parameter(param_name, declaration)
         if self._interface_override is not None:
@@ -1354,6 +1423,7 @@ class _TaskWrapper:
         call_script = TASK_WRAPPER_TEMPLATE.format(
             func_source=func_source,
             func_name=self._func.__name__,
+            typed_arguments=typed_arguments_source(self._inferred_interface().parameters),
         )
         config: dict[str, Any] = {
             "language": "python",
