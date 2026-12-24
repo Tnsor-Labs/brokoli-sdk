@@ -160,6 +160,47 @@ class TestTaskReturnValue:
             "rows": [{"id": 9}],
         }
 
+    class _View:
+        """Large inputs reach a task as a view of a file, not as a list."""
+
+        def __init__(self, *rows):
+            self._rows = rows
+
+        def __iter__(self):
+            return (dict(r) for r in self._rows)
+
+        def __len__(self):
+            raise AssertionError("counting the rows loads all of them")
+
+        __getitem__ = __len__
+
+    def test_returning_a_streamed_input(self):
+        def same(rows):
+            return rows
+
+        def same_in_a_dict(rows):
+            return {"rows": rows}
+
+        for fn in (same, same_in_a_dict):
+            rows = self._View({"id": 1, "new": 2}, {"id": 2, "new": 3})
+            out = self._run(fn, rows=rows, columns=["id"])
+            assert out["rows"] is rows
+            assert out["columns"] == ["id", "new"]
+
+    def test_returning_an_empty_streamed_input(self):
+        def same(rows):
+            return rows
+
+        rows = self._View()
+        assert self._run(same, rows=rows, columns=["id"]) == {"columns": ["id"], "rows": rows}
+
+    def test_an_unknown_type_fails_on_a_streamed_input_too(self):
+        def lazily(rows):
+            return (r for r in rows)
+
+        with pytest.raises(TypeError, match="task returned generator, which is not rows"):
+            self._run(lazily, rows=self._View())
+
     def test_empty_list_is_empty_output(self):
         def build(rows):
             return []

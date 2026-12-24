@@ -122,7 +122,13 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
     # SDK refuses that deploy up front (the task-parameters-v1 gate in
     # brokoli.compatibility), so this is the belt to that braces -- it
     # covers a server downgraded after deployment.
+    #
+    # A large input is not a list: the server hands it over as a view that
+    # reads the rows from disk. The task may return that view, so it counts
+    # as rows wherever a list does. Its first row is read by iterating:
+    # indexing it would load the whole input into memory.
     import inspect as _bk_inspect
+    _bk_rows_types = (list, type(rows))
     _bk_supplied = globals().get("parameters") or {{}}
     _bk_names = list(_bk_inspect.signature({func_name}).parameters)[1:]
     _task_result = {func_name}(
@@ -148,20 +154,23 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
     elif isinstance(_task_result, dict) and "rows" in _task_result:
         # The task built the code node's own {{"columns", "rows"}} output itself.
         _bk_out_rows = _task_result.get("rows")
-        if not isinstance(_bk_out_rows, list):
+        if not isinstance(_bk_out_rows, _bk_rows_types):
             raise TypeError(
                 "task returned a dict whose 'rows' is %s, not a list of row dicts"
                 % type(_bk_out_rows).__name__
             )
         output_data = {{
             "columns": _task_result.get("columns")
-            or (list(_bk_out_rows[0].keys()) if _bk_out_rows else []),
+            or list(next(iter(_bk_out_rows), {{}})),
             "rows": _bk_out_rows,
         }}
-    elif isinstance(_task_result, list):
-        if all(isinstance(_bk_r, dict) for _bk_r in _task_result):
+    elif isinstance(_task_result, _bk_rows_types):
+        # The server's view holds row dicts by construction.
+        if not isinstance(_task_result, list) or all(
+            isinstance(_bk_r, dict) for _bk_r in _task_result
+        ):
             output_data = {{
-                "columns": list(_task_result[0].keys()) if _task_result else columns,
+                "columns": list(next(iter(_task_result), {{}})) or columns,
                 "rows": _task_result,
             }}
         else:
