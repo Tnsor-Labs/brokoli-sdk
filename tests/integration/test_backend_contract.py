@@ -7,12 +7,15 @@ the real backend, not a Python server double.
 
 import os
 import shlex
+import sqlite3
 
 import pytest
 
 from brokoli import (
     Client,
     Map,
+    Variable,
+    call,
     Pipeline,
     condition_node,
     sink_file,
@@ -22,6 +25,7 @@ from brokoli import (
     code,
     offset_pages,
     source_api,
+    source_db,
     bash,
     contract_gate,
     migrate,
@@ -308,13 +312,18 @@ def test_bash_runs_with_env_and_passes_input_through(client, tmp_path):
 def test_dry_run_returns_node_results_without_a_run(client, tmp_path):
     input_path = tmp_path / "input.csv"
     input_path.write_text("id\n1\n2\n")
+    written = tmp_path / "output.csv"
     with Pipeline("SDK dry run", pipeline_id=f"sdk-contract-dry-{os.getpid()}") as pipeline:
         source = source_file("Read", path=str(input_path), format="csv")
-        transform("Shape", input=source, rules=[{"type": "rename", "mapping": {"id": "key"}}])
+        shaped = transform(
+            "Shape", input=source, rules=[{"type": "rename", "mapping": {"id": "key"}}]
+        )
+        sink_file("Write", shaped, path=str(written))
     client.deploy(pipeline)
     result = client.dry_run(pipeline)
     assert "error" not in result, result
     assert result["results"], result
+    assert not written.exists(), "a dry run writes nothing"
 
 
 def test_resume_reruns_from_the_failed_node_as_a_new_run(client, tmp_path):
@@ -425,3 +434,60 @@ def test_the_server_refuses_what_validation_refuses(client, name):
 @pytest.mark.parametrize("name", ACCEPTED)
 def test_the_server_takes_what_validation_takes(client, name):
     client.deploy(case(name, ACCEPTED[name]), validate=False)
+
+
+def test_a_connection_and_a_variable_made_by_the_client_are_used_by_a_run(client, tmp_path):
+    source, target = tmp_path / "in.db", tmp_path / "out.csv"
+    with sqlite3.connect(source) as db:
+        db.execute("CREATE TABLE orders (id INTEGER, region TEXT)")
+        db.executemany("INSERT INTO orders VALUES (?, ?)", [(1, "emea"), (2, "apac")])
+    conn = f"sdk-shop-{os.getpid()}"
+    assert client.save_connection(conn, "sqlite", host=str(source))["conn_id"] == conn
+    assert client.save_connection(conn, "sqlite", host=str(source), max_concurrent=2)
+    assert client.connection(conn)["max_concurrent"] == 2
+    assert [c["conn_id"] for c in client.connections()].count(conn) == 1
+    assert client.test_connection(conn)["success"] is True
+    client.set_variable("sdk_region", "apac")
+    client.set_variable("sdk_region", "emea")
+    client.set_variable("sdk_key", "s3cret", type="secret")
+    values = {v["key"]: v["value"] for v in client.variables()}
+    assert values["sdk_region"] == "emea" and values["sdk_key"] != "s3cret"
+
+    with Pipeline("Uses them", pipeline_id=f"sdk-uses-{os.getpid()}") as p:
+        rows = source_db(
+            "Orders",
+            conn_id=conn,
+            query=f"SELECT id FROM orders WHERE region = '{Variable('sdk_region')}'",
+        )
+        rows >> sink_file("Out", path=str(target))
+    _run(client, p)
+    assert target.read_text().split() == ["id", "1"]
+
+    client.delete_variable("sdk_region")
+    client.delete_connection(conn)
+    with pytest.raises(APIError, match="404"):
+        client.connection(conn)
+
+
+def test_call_runs_another_pipeline_and_waits_for_it(client, tmp_path):
+    source, copied = tmp_path / "in.csv", tmp_path / "copied.sql"
+    source.write_text("id\n1\n2\n")
+    with Pipeline("Called", pipeline_id=f"sdk-called-{os.getpid()}") as called:
+        sink_file(
+            "Copy",
+            source_file("Read", path=str(source)),
+            path="${param.out}",
+            format="sql",
+            table="customers",
+            dialect="mysql",
+            create_table=True,
+        )
+    client.deploy(called)
+    with Pipeline("Caller", pipeline_id=f"sdk-caller-{os.getpid()}") as caller:
+        result = call("Copy it", called, params={"out": str(copied)})
+        result >> sink_file("Result", path=str(tmp_path / "result.csv"))
+    _run(client, caller)
+    assert "success" in (tmp_path / "result.csv").read_text()
+    written = copied.read_text()
+    assert "CREATE TABLE IF NOT EXISTS `customers`" in written
+    assert "INSERT INTO `customers`" in written

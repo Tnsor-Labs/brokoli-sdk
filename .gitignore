@@ -9,3 +9,5 @@ build/
 *.db
 *.log
 .env
+# What a server started from here writes, as the contract tests do.
+brokoli-artifacts/

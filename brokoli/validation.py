@@ -640,6 +640,15 @@ def _validate_sink_file(name: str, config: dict[str, Any], result: ValidationRes
         result.add_warning(
             name, "format", f"The file is named .{extension} and {written} is written to it"
         )
+    if (written or extension) in _SINK_FILE_FORMATS and (written or extension) != "sql":
+        for option in ("table", "dialect", "create_table", "batch_size"):
+            if option in config:
+                result.add_warning(name, option, f"{option} is only used with format='sql'")
+
+
+def _validate_call(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    if not config.get("pipeline_id"):
+        result.add_error(name, "pipeline_id", "call requires the pipeline to run")
 
 
 _SINK_ROWS_PLACEHOLDER = "{{rows}}"
@@ -882,6 +891,7 @@ _NODE_VALIDATORS: dict[str, Callable[[str, dict[str, Any], ValidationResult], No
     "bash": _validate_bash,
     "wait": _validate_wait,
     "apply_pipelines": _validate_apply_pipelines,
+    "call": _validate_call,
     "contract_gate": _validate_contract_gate,
     "condition": _validate_condition,
     "sink_db": _validate_sink_db,

@@ -69,8 +69,9 @@ with Pipeline(
     tags=["etl", "production"],
     catch_up=True,                 # backfill missed runs
     webhook=True,                  # enable HTTP trigger
-    on_success=lambda p, run: ..., # lifecycle hooks
-    on_failure=lambda p, run, err: ...,
+    on_success="https://ops.example.com/hook",  # URLs the server calls
+    on_failure="https://ops.example.com/hook",
+    on_node_failure="https://ops.example.com/hook",
 ) as p:
     ...
 ```
@@ -98,6 +99,7 @@ bash("Name", input, command='./refresh.sh "$DAY"', env={"DAY": "${param.day}"})
 # Outputs
 sink_db("Name", input, table="output", mode="append", conn_id="pg")
 sink_file("Name", input, path="/tmp/out.csv", format="csv")
+sink_file("Name", input, path="/tmp/out.sql", format="sql", table="t", dialect="postgres")
 sink_api("Name", input, url="https://hooks.slack.com/...", method="POST")
 
 # Integrations and flow control
@@ -107,6 +109,7 @@ notify("Name", input, notify_type="slack", webhook_url="https://hooks.slack.com/
 wait("Name", condition="file_exists", path="/data/landing/*.csv")
 condition_node("Name", expression="row_count > 0")
 apply_pipelines("Name", definitions, apply="review")
+call("Name", "other-pipeline", params={"day": "${run.date}"})
 ```
 
 #### Reading the newest file, and moving it aside
@@ -130,9 +133,10 @@ frees its concurrency slot; the server re-checks every `poll_interval`
 input flows through unchanged.
 
 ```python
-ready = wait("Export landed", condition="file_exists",
-             path="/data/exports/{{ ds }}/*.csv", poll_interval="5m", timeout="4h")
-ready >> source_file("Read export", path="/data/exports/{{ ds }}/orders.csv")
+rows = source_file("Read export", path="/data/exports/orders.csv")
+approved = wait("Approval landed", rows, condition="file_exists",
+                path="/data/approvals/${run.date}.ok", poll_interval="5m", timeout="4h")
+approved >> sink_db("Publish", table="orders", conn_id="dwh")
 
 wait("API ready", condition="http", url="https://api.example.com/health", expect_status=200)
 wait("Slice closed", condition="interval_elapsed", offset="15m")
@@ -739,31 +743,56 @@ client.dry_run("orders")                               # up to 10 rows per node,
 client.backfill("orders", "2026-10-01", "2026-10-07")  # one run per scheduled interval
 ```
 
-A `dry_run` really executes the nodes against their connections, so a sink
-still writes. `backfill` takes bare dates as whole days (end inclusive) or
+A `dry_run` runs the nodes that read or compute, against their real
+connections, and holds back those that write. `backfill` takes bare dates as whole days (end inclusive) or
 timezone-aware `datetime`s / RFC3339 strings as exact instants; the server
 refuses a backfill whose pipeline never references the interval, since
 every run would do the same work, unless you pass `force=True`.
 
-## Template Variables
+### Connections and variables
 
-Use Jinja-style templates in node configs — resolved at runtime:
+A script can create what your pipelines use, so a new environment does not
+start with clicking:
 
 ```python
-source_db("Extract", query="SELECT * FROM orders WHERE date = '{{ ds }}'")
-source_api("Fetch", url="https://api.example.com/data?date={{ ds }}")
-source_api("Auth API", headers={"Authorization": "Bearer {{ secret.api_key }}"})
-sink_file("Save", path="/data/output_{{ ds }}.csv")
+import os
+
+client.save_connection(                                # creates or replaces
+    "warehouse", "postgres",
+    host="db.example.com", port=5432, schema="analytics",
+    login="etl", password=os.environ["WAREHOUSE_PASSWORD"],
+    extra={"sslmode": "require"}, max_concurrent=4,
+)
+client.test_connection("warehouse")                    # {"success": True, "message": ...}
+
+client.set_variable("region", "emea")                  # what ${var.region} reads
+client.set_variable("api_key", os.environ["API_KEY"], type="secret")
 ```
 
-| Variable | Description |
+`extra` holds the settings of the connection's type. Replacing a connection
+without `password` keeps the stored one.
+
+## References
+
+The server replaces a `${...}` reference in a node's config when the node runs:
+
+```python
+source_db("Extract", conn_id="shop",
+          query="SELECT * FROM orders WHERE day = '${interval.start|date:YYYY-MM-DD}'")
+source_api("Fetch", url="https://api.example.com/data?since=${param.since}",
+           headers={"Authorization": "Bearer ${secret.api_key}"})
+sink_file("Save", path="/data/output_${run.date}.csv")
+```
+
+| Reference | Value |
 |----------|-------------|
-| `{{ ds }}` | Execution date (YYYY-MM-DD) |
-| `{{ next_ds }}` | Next execution date |
-| `{{ ts }}` | Execution timestamp (ISO 8601) |
-| `{{ var.key }}` | Variable from Brokoli Variables store |
-| `{{ secret.key }}` | Secret from environment (`BROKED_SECRET_*`) |
-| `{{ param.key }}` | Runtime parameter |
+| `${param.key}` | A parameter of the run |
+| `${var.key}` | A variable of the workspace |
+| `${secret.key}` | The server's environment variable `BROKOLI_SECRET_KEY` |
+| `${env.NAME}` | Another environment variable, if the server allows it |
+| `${run.date}` | The day the run started, `YYYY-MM-DD` |
+| `${run.id}`, `${run.started_at}` | The run's id, and when it started |
+| `${interval.start}`, `${interval.end}` | The interval that a scheduled run or a backfill covers |
 
 ## Examples
 

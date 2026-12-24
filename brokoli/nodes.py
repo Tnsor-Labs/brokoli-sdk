@@ -260,9 +260,8 @@ def source_api(
     ------------
     ``params`` is a plain dict of query-string key/value pairs, merged
     onto ``url`` by the backend at request time. Values may contain the
-    same ``{{ ds }}``-style template placeholders already supported in
-    ``url``/``headers``/``query`` elsewhere in this SDK (see the
-    "Template Variables" section of the README) -- the SDK does not
+    same ``${param.day}``-style references as ``url``/``headers``/``query``
+    (see the "References" section of the README) -- the SDK does not
     interpret or expand these itself; it passes ``params`` through
     unchanged as opaque config for the backend/scheduler to resolve.
 
@@ -1024,6 +1023,10 @@ def sink_file(
     conn_id: Any = UNSET,
     pool: Any = UNSET,
     map: Optional[Map] = None,
+    table: Any = UNSET,
+    dialect: Any = UNSET,
+    create_table: Any = UNSET,
+    batch_size: Any = UNSET,
 ) -> NodeRef:
     """File sink -- write data to a file as CSV, JSON or SQL.
 
@@ -1037,13 +1040,28 @@ def sink_file(
             sink_file("Save report", input=data, path="/output/report.json",
                       format="json")
 
+    ``format="sql"`` writes INSERT statements. ``table`` is the table they
+    insert into (the file's name when unset), ``dialect`` decides the quoting
+    (``"postgres"``, ``"mysql"``, ...), ``create_table`` writes a CREATE TABLE
+    first, and ``batch_size`` is how many rows go in one statement (100)::
+
+        sink_file("Seed", input=data, path="/output/customers.sql", format="sql",
+                  table="customers", dialect="postgres", create_table=True)
+
     ``map=Map(over=input, group_by=...)`` writes one file per item (see
     :class:`brokoli.Map`). ``path`` has to use the item's values::
 
         sink_file("Per region", input=data, path="reports/${item.region}.csv",
                   map=Map(over=data, group_by="region"))
     """
-    optional: dict = {"compress": compress, "conn_id": conn_id}
+    optional: dict = {
+        "compress": compress,
+        "conn_id": conn_id,
+        "table": table,
+        "dialect": dialect,
+        "create_table": create_table,
+        "batch_size": batch_size,
+    }
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["pool"] = pool
     config = _build_config({"path": path, "format": format}, optional)
@@ -1435,9 +1453,9 @@ def wait(
     Example::
 
         with Pipeline("Daily load") as p:
-            rows = source_file("Read export", path="/data/exports/{{ ds }}/orders.csv")
+            rows = source_file("Read export", path="/data/exports/${run.date}/orders.csv")
             ready = wait("Approval landed", input=rows, condition="file_exists",
-                         path="/data/approvals/{{ ds }}/ok.flag",
+                         path="/data/approvals/${run.date}/ok.flag",
                          poll_interval="5m", timeout="4h")
             ready >> sink_db("Publish", table="orders", conn_id="dwh")
     """
@@ -1454,6 +1472,36 @@ def wait(
     return _register_node(
         "wait", name, config, *_input_args(input), ref_cls=DatasetRef, node_key=node_key
     )
+
+
+def call(
+    name: str,
+    pipeline: Any,
+    params: Optional[dict[str, Any]] = None,
+    node_key: Optional[str] = None,
+) -> DatasetRef:
+    """Run another pipeline as a step, and continue when it has succeeded.
+
+    ``pipeline`` is its ``pipeline_id``, or the :class:`Pipeline` itself. It
+    must be in the same workspace. ``params`` are the text values that its
+    ``${param.name}`` references read.
+
+    The called pipeline has a run of its own. This node fails when that run
+    fails, is cancelled, or has not finished after 24 hours. It returns one row
+    with ``child_run_id``, ``pipeline_id`` and ``status``, and not the data
+    of the run. It takes no input.
+
+    Example::
+
+        with Pipeline("Nightly", schedule="0 2 * * *") as p:
+            regions = call("Load regions", "load-regions")
+            orders = call("Load orders", "load-orders", params={"date": "${run.date}"})
+            (regions | orders) >> refresh()
+    """
+    if isinstance(pipeline, Pipeline):
+        pipeline = pipeline.pipeline_id
+    config = _build_config({"pipeline_id": pipeline}, {"params": params or UNSET})
+    return _register_node("call", name, config, ref_cls=DatasetRef, node_key=node_key)
 
 
 def apply_pipelines(
