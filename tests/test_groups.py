@@ -12,6 +12,7 @@ gate.
 
 import pytest
 
+from brokoli.compatibility import ServerCapabilities, node_type_problems
 from brokoli import (
     Map,
     Pipeline,
@@ -310,3 +311,25 @@ def test_group_without_any_group_stays_pre_2_3():
         src = source_db("Src", query="SELECT 1", conn_id="w")
         src >> sink_db("Sink", table="t", conn_id="w")
     assert p.to_json()["ir_version"] == "2.0"
+
+
+def test_a_server_with_groups_takes_a_group():
+    """What 0.30.0 announces: groups are a feature, in neither list of types."""
+    server = ServerCapabilities(
+        ("2.3",), ("mapped-groups",), ("code", "source_file", "transform"), (), ("code",)
+    )
+    payload = {
+        "nodes": [
+            {
+                "type": "group",
+                "config": {"map": {"over": "files"}},
+                "nodes": [{"type": "transform", "config": {}}],
+            }
+        ]
+    }
+    assert node_type_problems(payload, server) == []
+
+    payload["nodes"][0]["nodes"][0]["type"] = "bash"
+    assert node_type_problems(payload, server) == [
+        "this server does not know the bash node type; upgrade the server"
+    ]

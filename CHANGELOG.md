@@ -7,6 +7,20 @@ those are called out explicitly.
 
 ## Unreleased
 
+### Fixed
+
+- **A `@task` may return its input again.** `return rows` failed in 0.12.0 with
+  `task returned _LazyRows, which is not rows` when the input was large enough
+  to be read from disk, which is the case after `source_db`, a CSV
+  `source_file` and `transform`. So did `{"columns": ..., "rows": rows}`. Both
+  work, without loading the rows into memory, and a column added in a loop over
+  `rows` is in the output. Deploy the pipeline again to pick up the fix.
+
+- **`group(...)` can be deployed.** Deploy refused it with `this server does not
+  know the group node type`, whatever the server's version: servers announce
+  groups as a feature, not as a node type. The types of the nodes inside a group
+  are now checked too.
+
 ## 0.12.0 - 2026-12-23
 
 ### Added

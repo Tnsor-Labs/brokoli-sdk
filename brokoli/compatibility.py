@@ -222,8 +222,8 @@ def fetch_server_capabilities(
 # Node types the server's node_type_capabilities table does not list
 # although it runs them: "task" is gated by its execution features instead
 # (task-runtime-v1, task-bundle-v2), which required_execution_features
-# already checks.
-_UNLISTED_NODE_TYPES = frozenset({"task"})
+# already checks. So is "group" (mapped-groups).
+_UNLISTED_NODE_TYPES = frozenset({"task", "group"})
 
 
 def _all_nodes(nodes: Any) -> Iterator[dict[str, Any]]:
@@ -245,11 +245,12 @@ def node_type_problems(payload: dict[str, Any], capabilities: ServerCapabilities
     """
     types: set[str] = set()
     mapped: set[str] = set()
-    for node in payload.get("nodes", []):
-        if isinstance(node, dict) and isinstance(node.get("type"), str):
+    for node in _all_nodes(payload.get("nodes")):
+        if isinstance(node.get("type"), str):
             types.add(node["type"])
             config = node.get("config")
-            if isinstance(config, dict) and "map" in config:
+            # A group maps by nature, so map_node_types does not list it.
+            if isinstance(config, dict) and "map" in config and node["type"] != "group":
                 mapped.add(node["type"])
     problems: list[str] = []
     disabled = set(capabilities.disabled_node_types or ())
