@@ -9,6 +9,11 @@ those are called out explicitly.
 
 ### Fixed
 
+- **The command line reads `BROKOLI_SERVER`**, as `Client.from_env()` always
+  has. Without `--server` or `--env` it went to the hosted platform and sent
+  the token there, whatever the variable said. An `--env` whose configuration
+  names no server is now an error for the same reason.
+
 - **A `@task` may return its input again.** `return rows` failed in 0.12.0 with
   `task returned _LazyRows, which is not rows` when the input was large enough
   to be read from disk, which is the case after `source_db`, a CSV

@@ -93,19 +93,34 @@ class TestResolveTarget:
         with pytest.raises(DeployError, match="unknown environment 'staging'.*dev, prod"):
             cli._resolve_target(_ns(env="staging"), "deploy")
 
+    def test_an_env_without_a_server_is_an_error(self, monkeypatch, tmp_path):
+        _write_config(tmp_path, monkeypatch, "environments:\n  dev:\n    token_env: T\n")
+        with pytest.raises(DeployError, match="'dev' has no server"):
+            cli._resolve_target(_ns(env="dev"), "deploy")
+
     def test_no_server_no_env_uses_default(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("BROKOLI_SERVER", raising=False)
         monkeypatch.delenv("BROKOLI_CONFIG", raising=False)
         monkeypatch.chdir(tmp_path)
         server, _ = cli._resolve_target(_ns(), "deploy", default_server="http://d")
         assert server == "http://d"
 
+    def test_the_environment_variable_names_the_server(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("BROKOLI_CONFIG", raising=False)
+        monkeypatch.setenv("BROKOLI_SERVER", "http://var/")
+        monkeypatch.chdir(tmp_path)
+        assert cli._resolve_target(_ns(), "run")[0] == "http://var"
+        assert cli._resolve_target(_ns(server="http://flag"), "run")[0] == "http://flag"
+
     def test_no_server_no_env_falls_back_to_hosted_platform(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("BROKOLI_SERVER", raising=False)
         monkeypatch.delenv("BROKOLI_CONFIG", raising=False)
         monkeypatch.chdir(tmp_path)
         server, _ = cli._resolve_target(_ns(), "run")
         assert server == DEFAULT_SERVER
 
     def test_no_server_no_env_explicit_none_default_errors(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("BROKOLI_SERVER", raising=False)
         monkeypatch.delenv("BROKOLI_CONFIG", raising=False)
         monkeypatch.chdir(tmp_path)
         with pytest.raises(DeployError, match="no server"):
