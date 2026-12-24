@@ -11,6 +11,7 @@ from brokoli.pipeline import (
     group,
 )
 from brokoli.taskbundle import TaskBundle
+from brokoli.dependencies import Dependency
 from brokoli.mapping import Map
 from brokoli.decorators import (
     task,
@@ -48,6 +49,7 @@ from brokoli.nodes import (
     wait,
     apply_pipelines,
     call,
+    plugin,
     parallel,
     union,
 )
@@ -146,6 +148,7 @@ __all__ = [
     "EnvVar",
     # Decorators
     "task",
+    "Dependency",
     "Map",
     "group",
     "condition",
@@ -200,6 +203,7 @@ __all__ = [
     "wait",
     "apply_pipelines",
     "call",
+    "plugin",
     "parallel",
     # Dataset-manifest combination (brokoli-sdk#2) -- see also
     # CollectionRef.collect(mode="union")

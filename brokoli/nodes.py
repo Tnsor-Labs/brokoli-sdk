@@ -19,7 +19,9 @@ from brokoli.pipeline import (
     ArtifactRef,
     DatasetRef,
     ScalarRef,
+    NODE_TYPES,
     _build_union_node,
+    text_params,
 )
 from brokoli.schema import join_dataset_schema, project_dataset_schema
 
@@ -127,6 +129,7 @@ def _register_node(
     ref_cls: type[_RefT] = NodeRef,  # type: ignore[assignment]
     node_key: Optional[str] = None,
     map: Optional[Map] = None,
+    capabilities: Optional[list[str]] = None,
 ) -> _RefT:
     """Register a node in the current pipeline and connect inputs.
 
@@ -142,6 +145,8 @@ def _register_node(
             refs cleanly apply.
         map: Run the node once per item of an upstream collection
             (ADR-050); see :class:`brokoli.Map`.
+        capabilities: The node's roles, for a type that
+            ``NODE_TYPE_CAPABILITIES`` does not have.
 
     Returns:
         A ``ref_cls`` instance pointing to the newly registered node.
@@ -153,7 +158,7 @@ def _register_node(
     pipeline._validate_refs(list(inputs))
     map_refs = prepare_map(pipeline, config, map, node_type, inputs)
     node_id = pipeline._allocate_node_id(name, node_key)
-    pipeline._add_node(node_id, node_type, name, config)
+    pipeline._add_node(node_id, node_type, name, config, capabilities)
 
     for inp in inputs:
         if isinstance(inp, NodeRef):
@@ -1500,13 +1505,67 @@ def call(
     """
     if isinstance(pipeline, Pipeline):
         pipeline = pipeline.pipeline_id
-    # The server writes a large number as 2.0261014e+07.
-    text = {
-        k: json.dumps(v) if isinstance(v, (bool, int, float, dict, list)) else v
-        for k, v in (params or {}).items()
-    }
-    config = _build_config({"pipeline_id": pipeline}, {"params": text or UNSET})
+    # Text, because a server before 0.32 writes a large number as 2.0261014e+07.
+    config = _build_config({"pipeline_id": pipeline}, {"params": text_params(params) or UNSET})
     return _register_node("call", name, config, ref_cls=DatasetRef, node_key=node_key)
+
+
+_PLUGIN_CAPABILITIES = {
+    "source": ["source", "dataset-output"],
+    "sink": ["sink"],
+    "transform": ["compute", "dataset-output"],
+}
+
+
+def plugin(
+    name: str,
+    type: str,
+    *,
+    stream: Optional[str] = None,
+    config: Optional[dict[str, Any]] = None,
+    input: Optional[NodeRef] = None,
+    kind: Optional[str] = None,
+    node_key: Optional[str] = None,
+) -> DatasetRef:
+    """Run a node that a plugin on the server provides.
+
+    ``type`` is the node type that the plugin declares, such as
+    ``"source_example_hello"``. A source or a sink also needs ``stream``, the one
+    of the plugin's streams to read or write. ``config`` holds the plugin's own
+    settings. The plugin must be installed on the server before the deploy.
+
+    ``kind`` is ``"source"``, ``"sink"`` or ``"transform"``, as the plugin
+    declares. Leave it out when ``type`` starts with ``source_`` or ``sink_``,
+    or is a transform.
+
+    Example::
+
+        greetings = plugin("Greetings", "source_example_hello", stream="greetings")
+        greetings >> sink_file("Save", path="/data/hello.csv")
+    """
+    if not type:
+        raise PipelineError(f"plugin({name!r}): type is the node type that the plugin declares")
+    if type in NODE_TYPES:
+        raise PipelineError(f"plugin({name!r}): {type} is a node type of Brokoli, not of a plugin")
+    if kind is None:
+        prefix = type.partition("_")[0]
+        kind = prefix if prefix in _PLUGIN_CAPABILITIES else "transform"
+    if kind not in _PLUGIN_CAPABILITIES:
+        raise PipelineError(
+            f"plugin({name!r}): kind={kind!r} must be one of {tuple(_PLUGIN_CAPABILITIES)}"
+        )
+    if kind != "transform" and not stream:
+        raise PipelineError(f"plugin({name!r}): a {kind} needs stream=")
+    settings = _build_config(dict(config or {}), {"stream": UNSET if stream is None else stream})
+    return _register_node(
+        type,
+        name,
+        settings,
+        *_input_args(input),
+        ref_cls=DatasetRef,
+        node_key=node_key,
+        capabilities=_PLUGIN_CAPABILITIES[kind],
+    )
 
 
 def apply_pipelines(

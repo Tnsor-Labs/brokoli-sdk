@@ -495,6 +495,36 @@ class Client:
             return self._request("PUT", f"/api/pipelines/{existing_id}", body=payload)
         return self._request("POST", "/api/pipelines", body=payload)
 
+    def request(self, method: str, path: str, body: Any = None) -> Any:
+        """Send an API request that has no method of its own.
+
+        It has the client's login and workspace, and returns the parsed answer:
+        ``client.request("GET", "/api/scheduler/status")``. An answer of 400 or
+        above raises ``APIError``.
+        """
+        return self._request(method, path, body=body)
+
+    def enable_pipeline(self, pipeline: Any) -> None:
+        """Let the schedule and the triggers of ``pipeline`` start it."""
+        self._set_enabled(pipeline, "enable")
+
+    def disable_pipeline(self, pipeline: Any) -> None:
+        """Pause ``pipeline``: neither its schedule nor a trigger starts it.
+
+        It can still be run by hand. The next deploy sets it to what
+        ``Pipeline(enabled=...)`` says, which is enabled unless it is ``False``.
+        """
+        self._set_enabled(pipeline, "disable")
+
+    def _set_enabled(self, pipeline: Any, action: str) -> None:
+        remote_id = self._remote_id(pipeline)
+        path = "/api/pipelines/bulk"
+        answer = self._request("POST", path, body={"action": action, "ids": [remote_id]})
+        for failure in answer.get("errors") or []:
+            raise APIError(
+                f"cannot {action} the pipeline: {failure['error']}", status=400, url=path
+            )
+
     def delete_pipeline(self, pipeline: Any) -> None:
         """Delete a pipeline from the server.
 
