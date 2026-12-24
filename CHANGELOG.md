@@ -7,6 +7,8 @@ those are called out explicitly.
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-24
+
 ### Added
 
 - **`migrate` copies only what changed.** `cursor_column` makes a copy
