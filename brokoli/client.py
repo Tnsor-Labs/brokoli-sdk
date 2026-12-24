@@ -123,6 +123,11 @@ def _extract_run_id(payload: Any) -> str:
     raise APIError(f"run trigger response carried no run id: {payload!r}")
 
 
+def _connection_path(conn_id: str) -> str:
+    # The server stores a conn_id in lower case.
+    return "/api/connections/" + urllib.parse.quote(conn_id.strip().lower(), safe="")
+
+
 class Client:
     """A connection to one Brokoli server.
 
@@ -504,6 +509,116 @@ class Client:
             identifier = getattr(pipeline, "pipeline_id", "") or getattr(pipeline, "name", "")
         remote = self.pipeline(str(identifier))
         self._request("DELETE", f"/api/pipelines/{remote['id']}")
+
+    # ------------------------------------------------ connections, variables
+
+    def connections(self) -> list[dict[str, Any]]:
+        """The workspace's connections, without their passwords."""
+        return list(self._request("GET", "/api/connections") or [])
+
+    def connection(self, conn_id: str) -> dict[str, Any]:
+        """One connection, without its password. ``APIError`` with status 404
+        when there is none."""
+        return dict(self._request("GET", _connection_path(conn_id)))
+
+    def save_connection(
+        self,
+        conn_id: str,
+        type: str,
+        *,
+        host: str = "",
+        port: int = 0,
+        schema: str = "",
+        login: str = "",
+        password: str | None = None,
+        extra: dict[str, Any] | None = None,
+        description: str = "",
+        max_concurrent: int = 0,
+        **settings: Any,
+    ) -> dict[str, Any]:
+        """Create the connection ``conn_id``, or replace it, and return it.
+
+        Example::
+
+            client.save_connection(
+                "warehouse", "postgres",
+                host="db.example.com", port=5432, schema="analytics",
+                login="etl", password=os.environ["WAREHOUSE_PASSWORD"],
+                extra={"sslmode": "require"}, max_concurrent=4,
+            )
+
+        ``extra`` holds the settings that belong to the type, which its page in
+        the documentation lists. ``max_concurrent`` is how many nodes may use
+        the connection at once. ``settings`` are the server's other fields:
+        ``password_ref`` or ``extra_ref`` (a secret reference in place of the
+        value), ``driver_identity``, ``host_key`` and
+        ``insecure_skip_host_key_check``.
+
+        Replacing a connection without ``password`` or ``extra`` keeps the
+        stored ones, unless its type, host or port changes. Every other
+        argument you leave out is cleared.
+        """
+        body = {
+            "conn_id": conn_id.strip().lower(),
+            "type": type,
+            "host": host,
+            "port": port,
+            "schema": schema,
+            "login": login,
+            "description": description,
+            "max_concurrent": max_concurrent,
+            **settings,
+        }
+        if password is not None:
+            body["password"] = password
+        if extra is not None:
+            body["extra"] = json.dumps(extra)
+        try:
+            return dict(self._request("PUT", _connection_path(conn_id), body=body))
+        except APIError as exc:
+            if exc.status != 404:
+                raise
+        return dict(self._request("POST", "/api/connections", body=body))
+
+    def test_connection(self, conn_id: str) -> dict[str, Any]:
+        """Connect with a saved connection, from the server.
+
+        Returns ``{"success": True, "message": ...}``, or ``"success": False``
+        with the reason in ``"error"``.
+        """
+        return dict(self._request("POST", _connection_path(conn_id) + "/test", body={}))
+
+    def delete_connection(self, conn_id: str) -> None:
+        """Delete a connection. Pipelines that use it then fail."""
+        self._request("DELETE", _connection_path(conn_id))
+
+    def variables(self) -> list[dict[str, Any]]:
+        """The workspace's variables, with the value of a secret masked."""
+        return list(self._request("GET", "/api/variables") or [])
+
+    def set_variable(
+        self, key: str, value: Any, *, type: str | None = None, description: str = ""
+    ) -> dict[str, Any]:
+        """Create or replace the variable that ``${var.key}`` reads.
+
+        ``type`` is ``"string"``, ``"number"``, ``"json"`` or ``"secret"``.
+        Without it a number is a ``"number"``, a dict or list is ``"json"``,
+        and anything else is a ``"string"``. A secret is stored encrypted, and
+        the server does not show it again.
+        """
+        if type is None:
+            type = "string"
+            if isinstance(value, (dict, list)):
+                type = "json"
+            elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                type = "number"
+        text = value if isinstance(value, str) else json.dumps(value)
+        body = {"key": key, "value": text, "type": type, "description": description}
+        return dict(self._request("POST", "/api/variables", body=body))
+
+    def delete_variable(self, key: str) -> None:
+        """Delete a variable."""
+        self._request("DELETE", f"/api/variables/{urllib.parse.quote(key, safe='')}")
 
     # ------------------------------------------------------------------ runs
 

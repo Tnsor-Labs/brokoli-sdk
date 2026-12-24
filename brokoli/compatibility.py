@@ -52,6 +52,8 @@ RUNTIME_EXISTENCE_FEATURES = frozenset(
         # ADR-050 phase 4: a server without it cannot save what a generator
         # returns, so every run of one would fail.
         "pipeline-generators",
+        # A server without it does not know the node type.
+        "call",
     }
 )
 
@@ -339,6 +341,8 @@ def required_execution_features(payload: dict[str, Any]) -> set[str]:
                 required.add("dynamic-expansion")
             if node_type == "apply_pipelines":
                 required.add("pipeline-generators")
+            if node_type == "call":
+                required.add("call")
             if node_type == "group":
                 # ADR-050 phase 2: a group's own map block is run by the group
                 # executor, advertised as "mapped-groups" -- not the

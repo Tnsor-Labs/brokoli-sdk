@@ -89,6 +89,7 @@ NODE_TYPE_CAPABILITIES: dict[str, list[str]] = {
     # so the capability holds regardless of collect mode.
     "group": ["compute", "dataset-output"],
     "apply_pipelines": ["compute", "dataset-output"],
+    "call": ["source", "dataset-output"],
 }
 DEFAULT_CAPABILITIES: tuple[str, ...] = ("compute",)
 
@@ -1889,7 +1890,7 @@ def _coerce_hook(name: str, value: Any) -> "dict[str, Any] | None":
     )
 
 
-_HOOK_NAMES: tuple[str, ...] = ("on_start", "on_success", "on_failure")
+_HOOK_NAMES: tuple[str, ...] = ("on_start", "on_success", "on_failure", "on_node_failure")
 
 
 # Authoring context: the pipeline currently being built inside a
@@ -1982,6 +1983,7 @@ class Pipeline:
         on_start: "str | dict[str, Any] | None" = None,
         on_success: "str | dict[str, Any] | None" = None,
         on_failure: "str | dict[str, Any] | None" = None,
+        on_node_failure: "str | dict[str, Any] | None" = None,
     ) -> None:
         # Serialize-or-reject (brokoli-sdk#23 M2): these were accepted
         # for years and silently dropped from the compiled IR. The server
@@ -2019,6 +2021,7 @@ class Pipeline:
         self.on_start = _coerce_hook("on_start", on_start)
         self.on_success = _coerce_hook("on_success", on_success)
         self.on_failure = _coerce_hook("on_failure", on_failure)
+        self.on_node_failure = _coerce_hook("on_node_failure", on_node_failure)
         self.depends_on: list[str] = depends_on or []
 
         # SLA: "07:30 America/New_York" -> deadline + timezone

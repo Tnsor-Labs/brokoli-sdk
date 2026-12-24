@@ -19,11 +19,24 @@ those are called out explicitly.
   parameters={"days": 7})` and `brokoli run orders --parameter days=7`. Only
   the text `params` of `${param.name}` could be sent, so a pipeline that
   declares a parameter without a default could not be started from the SDK.
+- **`call()` runs another pipeline as a step** and continues when it has
+  succeeded: `call("Load orders", "load-orders", params={"day": "${run.date}"})`.
+- **Connections and variables on the client.** `save_connection()` creates or
+  replaces one, `test_connection()` connects with it from the server, and
+  `set_variable()` sets what `${var.name}` reads. Each has its list and delete,
+  and its twin on `AsyncClient`.
+- **`Pipeline(on_node_failure=...)`** calls a URL each time a node fails.
+- **`sink_file(format="sql")` takes `table`, `dialect`, `create_table` and
+  `batch_size`.** The server read them, and the SDK had no parameter for them.
 - **A warning when a file's extension and `format` disagree.**
   `sink_file("Out", path="out.json")` writes CSV, because `format` is `"csv"`
   unless you set it.
 
 ### Fixed
+
+- **The README's examples work.** It taught `{{ ds }}` references, which the
+  server does not replace (`${run.date}` is the one it does), functions as
+  hooks, which the SDK refuses, and a `wait` in front of a source.
 
 - **The checks before a deploy agree with the server.** `dbt` accepts `ls`, and refuses
   `debug` and `clean`, which the server does not run. A `timeout` of zero on a

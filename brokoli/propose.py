@@ -72,6 +72,7 @@ NODE_FACTORIES = {
     "notify": "notify",
     "wait": "wait",
     "apply_pipelines": "apply_pipelines",
+    "call": "call",
 }
 
 # Config keys whose factory argument has another name.

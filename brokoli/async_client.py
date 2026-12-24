@@ -140,6 +140,38 @@ class AsyncClient:
     async def delete_pipeline(self, pipeline: Any) -> None:
         await asyncio.to_thread(self._sync.delete_pipeline, pipeline)
 
+    # ------------------------------------------------ connections, variables
+
+    async def connections(self) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._sync.connections)
+
+    async def connection(self, conn_id: str) -> dict[str, Any]:
+        return await asyncio.to_thread(self._sync.connection, conn_id)
+
+    async def save_connection(self, conn_id: str, type: str, **fields: Any) -> dict[str, Any]:
+        """See :meth:`Client.save_connection`."""
+        return await asyncio.to_thread(self._sync.save_connection, conn_id, type, **fields)
+
+    async def test_connection(self, conn_id: str) -> dict[str, Any]:
+        return await asyncio.to_thread(self._sync.test_connection, conn_id)
+
+    async def delete_connection(self, conn_id: str) -> None:
+        await asyncio.to_thread(self._sync.delete_connection, conn_id)
+
+    async def variables(self) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._sync.variables)
+
+    async def set_variable(
+        self, key: str, value: Any, *, type: str | None = None, description: str = ""
+    ) -> dict[str, Any]:
+        """See :meth:`Client.set_variable`."""
+        return await asyncio.to_thread(
+            self._sync.set_variable, key, value, type=type, description=description
+        )
+
+    async def delete_variable(self, key: str) -> None:
+        await asyncio.to_thread(self._sync.delete_variable, key)
+
     # ------------------------------------------------------------------ runs
 
     async def run(
