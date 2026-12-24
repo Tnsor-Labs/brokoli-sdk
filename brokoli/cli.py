@@ -800,15 +800,22 @@ def export(args: argparse.Namespace) -> None:
             print(output)
 
 
-def _parse_params(pairs: list[str] | None, operation: str) -> dict[str, str]:
+def _parse_params(pairs: list[str] | None, operation: str, flag: str = "--param") -> dict[str, str]:
     """Turn ``--param KEY=VALUE`` repeats into a params dict."""
     params: dict[str, str] = {}
     for pair in pairs or []:
         key, sep, value = pair.partition("=")
         if not sep or not key:
-            raise DeployError(operation, 0, f"--param must be KEY=VALUE, got {pair!r}")
+            raise DeployError(operation, 0, f"{flag} must be KEY=VALUE, got {pair!r}")
         params[key] = value
     return params
+
+
+def _json_or_text(value: str) -> Any:
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
 
 
 def _resolve_pipeline_id(
@@ -855,11 +862,22 @@ def run_cmd(args: argparse.Namespace) -> int:
     """
     server, auth_header = _resolve_target(args, "run")
     params = _parse_params(getattr(args, "param", None), "run")
+    parameters = {
+        name: _json_or_text(value)
+        for name, value in _parse_params(
+            getattr(args, "parameter", None), "run", "--parameter"
+        ).items()
+    }
     pipeline_id = _resolve_pipeline_id(server, auth_header, args.pipeline, "run")
+    body: dict[str, Any] = {}
+    if params:
+        body["params"] = params
+    if parameters:
+        body["parameters"] = parameters
     result = _post_json(
         f"{server}/api/pipelines/{pipeline_id}/run",
         auth_header,
-        {"params": params} if params else {},
+        body,
         operation="run",
     )
     run_id = result.get("id", "")
@@ -1534,7 +1552,13 @@ def main() -> None:
         "--param",
         action="append",
         metavar="KEY=VALUE",
-        help="Runtime parameter override (repeatable)",
+        help="Text that ${param.KEY} reads (repeatable)",
+    )
+    rp.add_argument(
+        "--parameter",
+        action="append",
+        metavar="NAME=JSON",
+        help="A parameter the pipeline declares, as JSON or plain text: days=7 (repeatable)",
     )
     rp.set_defaults(func=run_cmd)
 

@@ -123,6 +123,10 @@ class TestRuns:
         self._client(server).run("orders", params={"day": "2026-08-15"})
         assert FakeBrokoli.triggered[0]["body"] == {"params": {"day": "2026-08-15"}}
 
+    def test_declared_parameters_are_sent(self, server):
+        self._client(server).run("orders", parameters={"days": 7, "region": "eu"})
+        assert FakeBrokoli.triggered[0]["body"] == {"parameters": {"days": 7, "region": "eu"}}
+
     def test_wait_reaches_terminal(self, server):
         client = self._client(server)
         run = client.run("orders")

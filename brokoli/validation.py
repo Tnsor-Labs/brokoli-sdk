@@ -626,6 +626,12 @@ def _validate_sink_file(name: str, config: dict[str, Any], result: ValidationRes
     if not config.get("path"):
         result.add_error(name, "path", "Sink File requires a 'path'")
     _validate_enum(name, config, "format", _SINK_FILE_FORMATS, result)
+    extension = posixpath.splitext(str(config.get("path", "")))[1][1:].lower()
+    written = config.get("format")  # without one the server goes by the extension
+    if written and extension in _SINK_FILE_FORMATS and extension != written:
+        result.add_warning(
+            name, "format", f"The file is named .{extension} and {written} is written to it"
+        )
 
 
 _SINK_ROWS_PLACEHOLDER = "{{rows}}"

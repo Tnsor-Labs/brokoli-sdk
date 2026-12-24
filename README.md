@@ -696,7 +696,8 @@ from brokoli import Client
 client = Client.from_env("https://brokoli.example")   # BROKOLI_TOKEN, BROKOLI_WORKSPACE
 client.deploy(pipeline)
 
-run = client.run("orders", params={"day": "2026-10-14"})
+run = client.run("orders", params={"day": "2026-10-14"})   # what ${param.day} reads
+run = client.run("orders", parameters={"days": 7})         # what the pipeline declares
 detail = run.wait(timeout=600)                         # raises RunFailed with raise_on_failure=True
 
 if detail["status"] == "failed":

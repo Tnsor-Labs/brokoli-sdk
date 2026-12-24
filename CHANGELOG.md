@@ -7,6 +7,16 @@ those are called out explicitly.
 
 ## Unreleased
 
+### Added
+
+- **`run` sends the parameters a pipeline declares**: `client.run("orders",
+  parameters={"days": 7})` and `brokoli run orders --parameter days=7`. Only
+  the text `params` of `${param.name}` could be sent, so a pipeline that
+  declares a parameter without a default could not be started from the SDK.
+- **A warning when a file's extension and `format` disagree.**
+  `sink_file("Out", path="out.json")` writes CSV, because `format` is `"csv"`
+  unless you set it.
+
 ### Fixed
 
 - **The command line reads `BROKOLI_SERVER`**, as `Client.from_env()` always

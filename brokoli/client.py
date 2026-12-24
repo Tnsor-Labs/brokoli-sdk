@@ -507,8 +507,18 @@ class Client:
 
     # ------------------------------------------------------------------ runs
 
-    def run(self, pipeline: Any, params: dict[str, str] | None = None) -> "Run":
+    def run(
+        self,
+        pipeline: Any,
+        params: dict[str, str] | None = None,
+        parameters: dict[str, Any] | None = None,
+    ) -> "Run":
         """Trigger a run and return its handle.
+
+        ``params`` are the text values that ``${param.name}`` reads.
+        ``parameters`` are the ones the pipeline declares, such as the
+        keyword arguments of a ``@task``: the server checks them against the
+        declaration and refuses the run if one is missing or has another type.
 
         ``pipeline`` is an internal id, logical pipeline_id, name, or an
         authored ``Pipeline`` object (its pipeline_id/name resolves).
@@ -517,7 +527,11 @@ class Client:
         if not isinstance(pipeline, str):
             identifier = getattr(pipeline, "pipeline_id", "") or getattr(pipeline, "name", "")
         remote = self.pipeline(str(identifier))
-        body = {"params": params} if params else {}
+        body: dict[str, Any] = {}
+        if params:
+            body["params"] = params
+        if parameters:
+            body["parameters"] = parameters
         response = self._request("POST", f"/api/pipelines/{remote['id']}/run", body=body)
         return Run(self, _extract_run_id(response))
 

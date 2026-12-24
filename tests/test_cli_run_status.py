@@ -90,6 +90,20 @@ class TestRun:
         assert "run-123" in out
         assert "brokoli status run-123" in out
 
+    def test_sends_declared_parameters_as_json_or_text(self, monkeypatch):
+        seen = {}
+        monkeypatch.setattr(cli, "_resolve_pipeline_id", lambda *a: "p-uuid")
+        monkeypatch.setattr(
+            cli,
+            "_post_json",
+            lambda url, auth, body, operation: seen.update(body=body) or {"id": "r"},
+        )
+        given = ["days=7", "region=eu", 'code="7"', "on=true"]
+        cli.run_cmd(_ns(pipeline="p", server="https://s", api_key="", parameter=given))
+        assert seen["body"] == {
+            "parameters": {"days": 7, "region": "eu", "code": "7", "on": True}
+        }
+
     def test_sends_params(self, monkeypatch):
         seen = {}
         monkeypatch.setattr(cli, "_resolve_pipeline_id", lambda *a: "p-uuid")
