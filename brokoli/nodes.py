@@ -1248,7 +1248,7 @@ def dbt(
     output_model: Any = UNSET,
     pool: Any = UNSET,
 ) -> DatasetRef:
-    """Run dbt commands -- run, test, build, seed, snapshot.
+    """Run dbt commands -- run, test, build, seed, snapshot, compile, ls.
 
     ``vars`` is passed to dbt's ``--vars``: a dict is sent as JSON, a
     string as written. ``conn_id`` generates the dbt profile from a Brokoli

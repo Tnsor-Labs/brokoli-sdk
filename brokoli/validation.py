@@ -8,7 +8,7 @@ import posixpath
 import re
 import urllib.error
 import urllib.request
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from brokoli.mapping import MAPPABLE_SINKS
 from brokoli.pagination import VALID_PAGINATION_STRATEGIES
@@ -16,7 +16,7 @@ from brokoli.parsing import ParseError  # noqa: F401 — re-exported for consume
 
 REQUEST_TIMEOUT = 10
 
-ALLOWED_DBT_COMMANDS = {"run", "test", "build", "seed", "snapshot", "compile", "debug", "clean"}
+ALLOWED_DBT_COMMANDS = {"run", "test", "build", "seed", "snapshot", "compile", "ls"}
 
 VALID_SOURCE_API_RESPONSES = {"dataset", "scalar", "artifact"}
 EXECUTION_PROFILE_VERSION = 1
@@ -357,7 +357,7 @@ def _validate_code(name: str, config: dict[str, Any], result: ValidationResult) 
             f"Code script contains {reference.group(0)}, which the server does not substitute "
             "in code: whoever starts the run would choose the code. Read params[...] instead",
         )
-    for key in ("max_memory_mb", "max_cpu_seconds"):
+    for key in ("timeout", "max_memory_mb", "max_cpu_seconds"):
         value = config.get(key)
         if value is not None and (
             isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
@@ -568,9 +568,14 @@ _RETRY_BACKOFFS = {"fixed", "exponential", "linear"}
 _SINK_FILE_FORMATS = {"csv", "json", "sql"}
 
 
+def _has_reference(value: Any) -> bool:
+    """Whether the server substitutes something in *value* when the node runs."""
+    return isinstance(value, str) and "${" in value
+
+
 def _validate_enum(name, config, key, allowed, result):
     value = config.get(key)
-    if value is not None and value != "" and value not in allowed:
+    if value is not None and value != "" and not _has_reference(value) and value not in allowed:
         result.add_error(
             name,
             key,
@@ -700,7 +705,7 @@ def _validate_dbt(name: str, config: dict[str, Any], result: ValidationResult) -
     if not command:
         result.add_error(name, "command", "dbt node requires a 'command'")
         return
-    if command not in ALLOWED_DBT_COMMANDS:
+    if not _has_reference(command) and command not in ALLOWED_DBT_COMMANDS:
         result.add_error(
             name,
             "command",
@@ -840,11 +845,11 @@ _NODE_VALIDATORS: dict[str, Callable[[str, dict[str, Any], ValidationResult], No
 }
 
 
-def _contains_type(nodes: list[dict[str, Any]], node_type: str) -> bool:
-    """Whether *nodes*, or a group among them, holds a node of *node_type*."""
-    return any(
-        n.get("type") == node_type or _contains_type(n.get("nodes") or [], node_type) for n in nodes
-    )
+def _walk_nodes(nodes: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """*nodes* and those inside the groups among them."""
+    for node in nodes:
+        yield node
+        yield from _walk_nodes(node.get("nodes") or [])
 
 
 def _map_over_sources(config: dict[str, Any]) -> set[str]:
@@ -937,10 +942,17 @@ def validate_pipeline(
         _validate_enum(name, config, "retry_backoff", _RETRY_BACKOFFS, result)
 
     if not has_source:
+        fed = {edge["to"] for edge in data.get("edges", [])}
+        starts = any(
+            n["type"] in ("code", "bash", "wait") and n["id"] not in fed for n in data["nodes"]
+        )
         result.add_warning(
             "",
             "capabilities",
-            "Pipeline has no source node — nothing produces data for downstream nodes to consume",
+            "Pipeline has no source node: servers up to v0.31 refuse it. If its first step "
+            "is a function that only produces rows, declare it with @source"
+            if starts
+            else "Pipeline has no source node: every node needs an input, so nothing can start it",
         )
 
     # Edge validation
@@ -987,7 +999,11 @@ def validate_pipeline(
             "type",
             "a pipeline can have one apply_pipelines node; each would retire what the other made",
         )
-    if any(_contains_type(n.get("nodes") or [], "apply_pipelines") for n in data["nodes"]):
+    if any(
+        inner["type"] == "apply_pipelines"
+        for node in data["nodes"]
+        for inner in _walk_nodes(node.get("nodes") or [])
+    ):
         result.add_error("", "type", "an apply_pipelines node cannot be inside a group")
 
     # Edge direction, mirroring validateEdgeSemantics (engine/validate.go): a
@@ -1082,14 +1098,13 @@ def _validate_connections(
     result: ValidationResult,
     workspace: str = "",
 ) -> None:
-    """Check that all conn_id references exist on the server."""
-    conn_ids_used: dict[str, str] = {}
-    for node in data["nodes"]:
-        config = node.get("config", {})
-        cid = config.get("conn_id", "")
-        if cid:
-            conn_ids_used[cid] = node["name"]
-
+    """Check that the connections the nodes name exist on the server."""
+    conn_ids_used = {
+        cid: node["name"]
+        for node in _walk_nodes(data["nodes"])
+        for key in ("conn_id", "source_conn_id", "dest_conn_id")
+        if (cid := node.get("config", {}).get(key)) and not _has_reference(cid)
+    }
     if not conn_ids_used:
         return
 

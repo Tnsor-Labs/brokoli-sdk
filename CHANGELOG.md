@@ -19,6 +19,13 @@ those are called out explicitly.
 
 ### Fixed
 
+- **The checks before a deploy agree with the server.** `dbt` accepts `ls`, and refuses
+  `debug` and `clean`, which the server does not run. A `timeout` of zero on a
+  task is refused. A `${...}` reference is accepted for a connection and for
+  options such as `format`. The connections of `migrate` and of the steps in a
+  group are looked up too. The warning about a pipeline without a source says
+  what to do.
+
 - **The command line reads `BROKOLI_SERVER`**, as `Client.from_env()` always
   has. Without `--server` or `--env` it went to the hosted platform and sent
   the token there, whatever the variable said. An `--env` whose configuration
