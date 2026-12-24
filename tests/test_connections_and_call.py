@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from brokoli import Pipeline, call, code, sink_file, source_file
+from brokoli import Pipeline, Variable, call, code, sink_file, source_file
 from brokoli.client import APIError, Client
 from brokoli.compatibility import required_execution_features
 from brokoli.validation import validate_pipeline
@@ -94,6 +94,17 @@ def test_call_takes_a_pipeline_or_its_id():
     assert nodes["Orders"]["config"]["params"] == {"date": "${run.date}"}
     assert _errors(p) == []
     assert "call" in required_execution_features(p.to_json())
+
+
+def test_the_parameters_of_a_call_are_sent_as_text():
+    with Pipeline("p", pipeline_id="p") as p:
+        call(
+            "Orders",
+            "load-orders",
+            params={"day": 20261014, "full": True, "region": Variable("region")},
+        )
+    config = p.to_json()["nodes"][0]["config"]
+    assert config["params"] == {"day": "20261014", "full": "true", "region": "${var.region}"}
 
 
 def test_call_needs_a_pipeline_and_takes_no_input():

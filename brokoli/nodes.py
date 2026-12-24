@@ -1500,7 +1500,12 @@ def call(
     """
     if isinstance(pipeline, Pipeline):
         pipeline = pipeline.pipeline_id
-    config = _build_config({"pipeline_id": pipeline}, {"params": params or UNSET})
+    # The server writes a large number as 2.0261014e+07.
+    text = {
+        k: json.dumps(v) if isinstance(v, (bool, int, float, dict, list)) else v
+        for k, v in (params or {}).items()
+    }
+    config = _build_config({"pipeline_id": pipeline}, {"params": text or UNSET})
     return _register_node("call", name, config, ref_cls=DatasetRef, node_key=node_key)
 
 
