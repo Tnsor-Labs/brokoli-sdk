@@ -521,7 +521,9 @@ class Client:
         path = "/api/pipelines/bulk"
         answer = self._request("POST", path, body={"action": action, "ids": [remote_id]})
         for failure in answer.get("errors") or []:
-            raise APIError(f"cannot {action} the pipeline: {failure['error']}", url=path)
+            raise APIError(
+                f"cannot {action} the pipeline: {failure['error']}", status=400, url=path
+            )
 
     def delete_pipeline(self, pipeline: Any) -> None:
         """Delete a pipeline from the server.
