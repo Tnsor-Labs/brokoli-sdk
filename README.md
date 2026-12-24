@@ -238,6 +238,37 @@ partition column, into a table that already exists, so a retried range
 cannot duplicate rows. `strategy="date"` takes RFC3339 boundaries or
 timezone-aware `datetime`s.
 
+#### Copying only what changed
+
+`cursor_column` makes a copy incremental: after the first full copy, each run
+reads the rows at or past the largest value it has seen in that column.
+
+```python
+migrate("New orders", source_conn_id="crm", target_conn_id="warehouse",
+        query="SELECT * FROM orders", table="orders",
+        mode="upsert", key_columns=["id"], create_table=True,
+        cursor_column="updated_at")
+```
+
+It does not see deleted rows. `cdc=True` does: it follows a PostgreSQL table
+through its change log. The source needs `wal_level=logical`.
+
+```python
+migrate("Follow orders", source_conn_id="shop", target_conn_id="warehouse",
+        cdc=True, source_table="public.orders", table="orders",
+        key_columns=["id"], create_table=True)
+```
+
+| Option | Values | What it does |
+|---|---|---|
+| `cursor_null_policy` | `"stop"`, `"warn"` | What to do when rows have no value in `cursor_column`. A later run never reads them |
+| `drift_policy` | `"add"` (default), `"fail"`, `"ignore"` | What to do with a column that the source gained, with `create_table` |
+| `delete_policy` | `"soft_delete"` | Keeps rows that left the source and marks them in `__brokoli_deleted_at` |
+| `route_rejects` | `True` | Writes the rows that the target refuses to `<table>_rejects` and goes on |
+| `cdc_max_batch` | a number, 10000 by default | How many changes one run applies |
+
+These options need server 0.29.0.
+
 Every node-producing API accepts `node_key=` for explicit logical identity:
 
 ```python

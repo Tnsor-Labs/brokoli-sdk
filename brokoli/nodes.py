@@ -1153,6 +1153,14 @@ def migrate(
     node_key: Optional[str] = None,
     partition: Any = UNSET,
     pool: Any = UNSET,
+    cursor_column: Any = UNSET,
+    cursor_null_policy: Any = UNSET,
+    drift_policy: Any = UNSET,
+    delete_policy: Any = UNSET,
+    route_rejects: Any = UNSET,
+    cdc: Any = UNSET,
+    source_table: Any = UNSET,
+    cdc_max_batch: Any = UNSET,
 ) -> DatasetRef:
     """Database migration -- copy rows from one database to another.
 
@@ -1184,12 +1192,39 @@ def migrate(
     column, into an existing table (``create_table`` off), so a retried
     range cannot duplicate rows.
 
+    ``cursor_column`` makes the copy incremental: the first run copies
+    everything, and each later one reads the rows at or past the largest
+    value it has seen in that column. Use ``mode="upsert"``, since the rows
+    with exactly that value are read again. ``cursor_null_policy`` is
+    ``"stop"`` or ``"warn"`` when rows have no value there, which a later run
+    never reads.
+
+    ``drift_policy`` says what to do with a column that the source gained,
+    with ``create_table``: ``"add"`` it (default), ``"fail"`` or ``"ignore"``
+    it. ``delete_policy="soft_delete"`` marks rows that left the source in
+    ``__brokoli_deleted_at``; it needs ``key_columns``. ``route_rejects``
+    writes the rows that the target refuses to ``<table>_rejects`` and goes
+    on, instead of failing.
+
+    ``cdc=True`` follows a PostgreSQL table through its change log, deletes
+    included, after a first full copy. It needs ``source_table`` and
+    ``key_columns``; ``query`` may be left out and then copies the whole
+    table. ``cdc_max_batch`` limits the changes that one run applies
+    (default 10000)::
+
+        migrate("Follow orders", source_conn_id="shop",
+                target_conn_id="warehouse", cdc=True,
+                source_table="public.orders", table="orders",
+                key_columns=["id"], create_table=True)
+
+    These options need server 0.29.0 or newer.
+
     Example::
 
         with Pipeline("Replicate") as p:
             migrate("Copy users",
                     source_conn_id="oltp", target_conn_id="warehouse",
-                    query="SELECT * FROM users WHERE updated_at > NOW() - INTERVAL '1 day'",
+                    query="SELECT * FROM users", cursor_column="updated_at",
                     table="analytics.users", mode="upsert", key_columns=["id"],
                     chunk_size=1000)
     """
@@ -1202,7 +1237,18 @@ def migrate(
         "dialect": dialect,
         "chunk_size": chunk_size,
         "create_table": create_table,
+        "incremental": True if cursor_column is not UNSET and cursor_column else UNSET,
+        "cursor_column": cursor_column,
+        "cursor_null_policy": cursor_null_policy,
+        "drift_policy": drift_policy,
+        "delete_policy": delete_policy,
+        "route_rejects": route_rejects,
+        "cdc": cdc,
+        "source_table": source_table,
+        "cdc_max_batch": cdc_max_batch,
     }
+    if cdc is True and not query and source_table is not UNSET and source_table:
+        query = f"SELECT * FROM {source_table}"
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["partition"] = _migrate_partition(partition)
     optional["pool"] = pool

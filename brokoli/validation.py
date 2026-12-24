@@ -564,6 +564,9 @@ _NOTIFY_TYPES = {"slack", "webhook"}
 # the same write modes.
 _SINK_DB_MODES = {"append", "overwrite", "upsert"}
 _MIGRATE_MODES = {"append", "overwrite", "upsert"}
+_CURSOR_NULL_POLICIES = {"stop", "warn"}
+_DRIFT_POLICIES = {"add", "fail", "ignore"}
+_DELETE_POLICIES = {"soft_delete"}
 _RETRY_BACKOFFS = {"fixed", "exponential", "linear"}
 _SINK_FILE_FORMATS = {"csv", "json", "sql"}
 
@@ -741,9 +744,58 @@ def _validate_migrate(name: str, config: dict[str, Any], result: ValidationResul
         )
     if "partition" in config:
         _validate_migrate_partition(name, config, result)
+    _validate_migrate_reads(name, config, result)
 
 
-_PARTITION_COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+def _validate_migrate_reads(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    """The options for incremental copies, change data capture and drift. A
+    server reads some of these combinations as if one option were not there."""
+    _validate_enum(name, config, "cursor_null_policy", _CURSOR_NULL_POLICIES, result)
+    _validate_enum(name, config, "drift_policy", _DRIFT_POLICIES, result)
+    _validate_enum(name, config, "delete_policy", _DELETE_POLICIES, result)
+
+    cdc = bool(config.get("cdc"))
+    incremental = bool(config.get("incremental"))
+    soft_delete = config.get("delete_policy") == "soft_delete"
+    cursor = config.get("cursor_column")
+
+    def refuse(wrong: bool, field: str, message: str) -> None:
+        if wrong:
+            result.add_error(name, field, f"Migrate {message}")
+
+    refuse(
+        incremental and not _COLUMN_NAME.match(str(cursor or "")),
+        "cursor_column",
+        f"cursor_column {cursor!r} must be a plain column name",
+    )
+    refuse(
+        incremental and config.get("mode") != "upsert",
+        "mode",
+        "cursor_column needs mode='upsert': the rows at the last cursor value are read again",
+    )
+    refuse(
+        soft_delete and incremental,
+        "delete_policy",
+        "delete_policy='soft_delete' reads the whole source to see what is gone, so it "
+        "cannot be combined with cursor_column",
+    )
+    refuse(
+        (cdc or soft_delete) and not config.get("key_columns"),
+        "key_columns",
+        f"{'cdc' if cdc else 'delete_policy'} needs key_columns to tell rows apart",
+    )
+    refuse(cdc and not config.get("source_table"), "source_table", "cdc needs source_table")
+    refuse(cdc and incremental, "cdc", "cdc cannot be combined with cursor_column")
+    refuse(
+        "partition" in config and (cdc or incremental or soft_delete),
+        "partition",
+        "partition cannot be combined with cdc, cursor_column or delete_policy",
+    )
+    if config.get("drift_policy") and not config.get("create_table"):
+        result.add_warning(name, "drift_policy", "drift_policy has no effect without create_table")
+
+
+_COLUMN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _partition_boundary_error(strategy: str, value: Any) -> str:
@@ -774,7 +826,7 @@ def _validate_migrate_partition(
         result.add_error(name, "partition", "Migrate partition must be an object")
         return
     column = partition.get("column")
-    if not isinstance(column, str) or _PARTITION_COLUMN.fullmatch(column) is None:
+    if not isinstance(column, str) or _COLUMN_NAME.fullmatch(column) is None:
         result.add_error(name, "partition", "partition.column must be a simple SQL identifier")
         return
     strategy = str(partition.get("strategy") or "").strip().lower()

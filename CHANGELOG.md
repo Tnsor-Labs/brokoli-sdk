@@ -9,6 +9,12 @@ those are called out explicitly.
 
 ### Added
 
+- **`migrate` copies only what changed.** `cursor_column` makes a copy
+  incremental, and `cdc=True` follows a PostgreSQL table through its change log,
+  deletes included. `drift_policy`, `delete_policy`, `cursor_null_policy`,
+  `route_rejects` and `cdc_max_batch` are parameters too. They could only be set
+  by editing the pipeline document. Combinations that the server cannot run are
+  refused before the deploy, and so is a server older than 0.29.0.
 - **`run` sends the parameters a pipeline declares**: `client.run("orders",
   parameters={"days": 7})` and `brokoli run orders --parameter days=7`. Only
   the text `params` of `${param.name}` could be sent, so a pipeline that
