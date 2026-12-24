@@ -84,8 +84,9 @@ def _resolve_target(
     """Resolve (server, auth_header) from --server/--api-key and/or --env.
 
     Precedence: an explicit ``--server`` always wins; otherwise ``--env``'s
-    configured server is used; otherwise ``default_server`` (the hosted
-    platform, unless overridden). Auth likewise prefers an explicit token
+    configured server is used, then ``BROKOLI_SERVER``, then
+    ``default_server`` (the hosted platform, unless overridden). An ``--env``
+    without a server is an error rather than a reason to go elsewhere. Auth likewise prefers an explicit token
     (BROKOLI_TOKEN / --api-key) and falls back to the environment's
     ``token_env``. The workspace is ``--workspace``, else
     ``BROKOLI_WORKSPACE``, else the environment's ``workspace``; it is
@@ -103,11 +104,13 @@ def _resolve_target(
         env_cfg = envs[env_name] or {}
         if server is None:
             env_server = env_cfg.get("server")
-            server = env_server if isinstance(env_server, str) else None
+            if not isinstance(env_server, str) or not env_server:
+                raise DeployError(operation, 0, f"environment {env_name!r} has no server")
+            server = env_server
     if server is None:
-        server = default_server
+        server = os.getenv("BROKOLI_SERVER") or default_server
     if not server:
-        raise DeployError(operation, 0, "no server: pass --server or --env <name>")
+        raise DeployError(operation, 0, "no server: pass --server or --env <name>, or set BROKOLI_SERVER")
     auth = _auth_header_from_args(args)
     if not auth and env_cfg.get("token_env"):
         token = os.getenv(str(env_cfg["token_env"]), "")
