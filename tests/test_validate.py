@@ -678,3 +678,22 @@ class TestValidateMigrateMode:
         vr = validate_pipeline(self._pipe("merge"))
         assert not vr.valid
         assert any("mode" in e.message.lower() for e in vr.errors)
+
+
+@pytest.mark.parametrize(
+    "path, options, warned",
+    [
+        ("out.json", {}, True),
+        ("out.JSON", {"format": "sql"}, True),
+        ("out.json", {"format": "json"}, False),
+        ("out.csv", {}, False),
+        ("out.txt", {}, False),
+        ("json", {}, False),
+    ],
+)
+def test_sink_file_warns_when_the_extension_and_the_format_disagree(path, options, warned):
+    with Pipeline("p") as p:
+        sink_file("Out", source_file("In", path="in.csv"), path=path, **options)
+    result = validate_pipeline(p)
+    assert result.valid
+    assert [w.field for w in result.warnings if w.node_name == "Out"] == ["format"] * warned

@@ -142,8 +142,13 @@ class AsyncClient:
 
     # ------------------------------------------------------------------ runs
 
-    async def run(self, pipeline: Any, params: dict[str, str] | None = None) -> "AsyncRun":
-        sync_run = await asyncio.to_thread(self._sync.run, pipeline, params)
+    async def run(
+        self,
+        pipeline: Any,
+        params: dict[str, str] | None = None,
+        parameters: dict[str, Any] | None = None,
+    ) -> "AsyncRun":
+        sync_run = await asyncio.to_thread(self._sync.run, pipeline, params, parameters)
         return AsyncRun(self, sync_run.id)
 
     def run_handle(self, run_id: str) -> "AsyncRun":
