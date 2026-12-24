@@ -226,6 +226,15 @@ def fetch_server_capabilities(
 _UNLISTED_NODE_TYPES = frozenset({"task", "group"})
 
 
+# Options that a server from before them ignores, which would give a wrong
+# result and no error: a file named like the pattern, a full copy instead of an
+# incremental one.
+_OPTIONS_OLD_SERVERS_IGNORE = {
+    "source_file": ("pick", "after_read"),
+    "migrate": ("cursor_column", "cdc", "drift_policy", "delete_policy", "route_rejects"),
+}
+
+
 def _all_nodes(nodes: Any) -> Iterator[dict[str, Any]]:
     """Every node, with those inside groups."""
     for node in nodes or []:
@@ -265,19 +274,20 @@ def node_type_problems(payload: dict[str, Any], capabilities: ServerCapabilities
             problems.append(
                 f"this server does not know the {node_type} node type; upgrade the server"
             )
-    # A server from before these ignores them: it would look for a file named
-    # like the pattern, or leave the file for the next run to read again. They
-    # arrived in the same release as pipeline_upsert (0.29.0).
+    # pipeline_upsert arrived in 0.29.0, so a server without it is older.
     if not capabilities.pipeline_upsert:
-        for option in ("pick", "after_read"):
-            if any(
-                option in (node.get("config") or {})
+        for node_type, options in _OPTIONS_OLD_SERVERS_IGNORE.items():
+            used = {
+                option
                 for node in _all_nodes(payload.get("nodes"))
-                if node.get("type") == "source_file"
-            ):
-                problems.append(
-                    f"this server ignores {option} on source_file nodes; upgrade it to 0.29.0"
-                )
+                if node.get("type") == node_type
+                for option in node.get("config") or {}
+            }
+            problems.extend(
+                f"this server ignores {option} on {node_type} nodes; upgrade it to 0.29.0"
+                for option in options
+                if option in used
+            )
     if capabilities.map_node_types is not None:
         mappable = set(capabilities.map_node_types)
         for node_type in sorted(mapped - mappable):
