@@ -21,6 +21,7 @@ those are called out explicitly.
   declares a parameter without a default could not be started from the SDK.
 - **`call()` runs another pipeline as a step** and continues when it has
   succeeded: `call("Load orders", "load-orders", params={"day": "${run.date}"})`.
+  With server 0.32, calls can follow one another: `call(...) >> call(...)`.
 - **Connections and variables on the client.** `save_connection()` creates or
   replaces one, `test_connection()` connects with it from the server, and
   `set_variable()` sets what `${var.name}` reads. Each has its list and delete,

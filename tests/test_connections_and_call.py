@@ -107,13 +107,20 @@ def test_the_parameters_of_a_call_are_sent_as_text():
     assert config["params"] == {"day": "20261014", "full": "true", "region": "${var.region}"}
 
 
-def test_call_needs_a_pipeline_and_takes_no_input():
+def test_call_needs_a_pipeline():
     with Pipeline("p", pipeline_id="p") as p:
         call("Nothing", "")
     assert _errors(p) == ["pipeline_id"]
-    with Pipeline("q", pipeline_id="q") as q:
-        source_file("In", path="a.csv") >> call("Regions", "load-regions")
-    assert _errors(q)
+
+
+def test_calls_can_be_ordered_or_stand_alone():
+    with Pipeline("p", pipeline_id="p") as p:
+        first = call("Regions", "load-regions")
+        second = call("Orders", "load-orders")
+        (first | second) >> call("Report", "build-report")
+        call("Apart", "clean-up")
+    assert _errors(p) == []
+    assert validate_pipeline(p).warnings == []
 
 
 def test_on_node_failure_is_a_hook():
