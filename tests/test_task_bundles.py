@@ -116,13 +116,13 @@ class TestPackageTaskProject:
     def test_third_party_import_refused_by_name(self, tmp_path):
         (tmp_path / ".git").mkdir(exist_ok=True)
         (tmp_path / "mod.py").write_text(
-            "import brokoli\n"
+            "import pytest\n"
             "def enrich(rows):\n"
             "    return rows\n"
         )
         with pytest.raises(BundleError) as exc:
             _build("mod", project_root=str(tmp_path))
-        assert "brokoli" in str(exc.value)
+        assert "pytest" in str(exc.value)
         assert "third-party" in str(exc.value)
 
     def test_module_level_stdlib_import_excluded_on_all_supported_pythons(self, tmp_path):

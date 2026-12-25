@@ -46,22 +46,20 @@ class TaskResult:
 
     @property
     def row_count(self) -> int:
-        """Number of rows in ``data``. Returns 0 for non-list data."""
-        if not isinstance(self.data, list):
-            return 0
-        return len(self.data)
+        """Number of rows in ``data``. Returns 0 for data that is not rows."""
+        return len(self.data) if self._is_rows() else 0
 
     def to_rows(self) -> list[dict]:
         """Convert data to a list of dicts for the Brokoli engine.
 
         Supports:
-            - ``list[dict]`` — returned as-is
+            - ``list[dict]``, also the rows a task was given — returned as-is
             - pandas ``DataFrame`` — converted via ``.to_dict("records")``
 
         Raises:
             TypeError: If ``data`` is not a supported type.
         """
-        if isinstance(self.data, list):
+        if self._is_rows():
             return self.data
 
         if hasattr(self.data, "to_dict"):
@@ -71,3 +69,11 @@ class TaskResult:
             f"TaskResult.data must be list[dict] or DataFrame, got {type(self.data).__name__}. "
             f"Return a list of dicts from your @task function."
         )
+
+    def _is_rows(self) -> bool:
+        if isinstance(self.data, list):
+            return True
+        # A large input is not a list on the server, but acts as one.
+        if isinstance(self.data, (str, bytes, dict)) or not hasattr(self.data, "__getitem__"):
+            return False
+        return not hasattr(self.data, "to_dict") and isinstance(next(iter(self.data), None), dict)
