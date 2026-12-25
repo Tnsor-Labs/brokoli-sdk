@@ -361,18 +361,36 @@ name — pipeline construction fails **locally**, naming exactly what's
 missing, instead of deploying something that only breaks once it runs
 remotely.
 
-For cases auto-detection can't handle (e.g. a task that legitimately needs
-a whole helper module), pass `package="module"` to skip auto-detection and
-deploy the task's entire containing module verbatim instead. This is
-broader and heavier than the default — the whole file ships, including any
-unrelated top-level code in it — so treat it as an escape hatch, not the
-default choice:
+For cases auto-detection can't handle, such as a task that uses an object
+made at module level, pass `package="module"` to skip auto-detection and
+deploy the task's entire containing module instead. This is broader and
+heavier than the default, because unrelated top-level code ships too, so treat
+it as an escape hatch and not as the default choice:
 
 ```python
-@task(package="module")
-def clean(rows):
-    return heavy_helpers.transform(rows)
+import re
+
+from brokoli import Pipeline, source_db, task
+
+CODE = re.compile(r"[A-Z]{2}-\d+")
+
+with Pipeline("Orders") as p:
+    orders = source_db("Orders", query="SELECT * FROM orders", conn_id="shop")
+
+    @task(package="module")
+    def clean(rows):
+        return [r for r in rows if CODE.fullmatch(r["code"])]
+
+    clean(orders)
 ```
+
+The server does not have the `brokoli` package and does not need it. What
+defines the pipeline is left out of the module: the imports of `brokoli`, its
+decorators, `with Pipeline(...)` around the tasks, every top-level statement
+that uses one of them, and a block under `if __name__ == "__main__":`. A task
+that needs one of these when it runs is refused when the pipeline is built. The
+same goes for `package="bundle"`. `TaskResult` is carried along with any task
+that uses it.
 
 > Deploying a task with a custom Python `runtime=`/`requirements=` or a
 > container `image=` isn't supported yet — both need backend runtime/image

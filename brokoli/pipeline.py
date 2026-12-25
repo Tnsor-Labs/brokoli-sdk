@@ -18,7 +18,9 @@ from brokoli.dependencies import Dependency, pipeline_reference
 from brokoli.exceptions import PipelineError
 from brokoli.mapping import Map, prepare_map
 from brokoli.resources import ResourceRef
+from brokoli.result import TaskResult
 from brokoli.sentinel import UNSET
+from brokoli.server_source import ServerSource, task_result_source
 from brokoli.typed_values import typed_arguments_source
 
 if TYPE_CHECKING:
@@ -167,7 +169,7 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
     if hasattr(_task_result, 'to_rows'):
         # TaskResult object
         _rows = _task_result.to_rows()
-        output_data = {{"columns": list(_rows[0].keys()) if _rows else [], "rows": _rows}}
+        output_data = {{"columns": list(next(iter(_rows), {{}})), "rows": _rows}}
         # Log warnings/errors via stderr
         import sys
         for w in getattr(_task_result, 'warnings', []):
@@ -241,7 +243,7 @@ SOURCE_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
         output_data = {{"columns": list(_source_result.columns), "rows": _source_result.to_dict("records")}}
     elif hasattr(_source_result, 'to_rows'):
         _rows = _source_result.to_rows()
-        output_data = {{"columns": list(_rows[0].keys()) if _rows else [], "rows": _rows}}
+        output_data = {{"columns": list(next(iter(_rows), {{}})), "rows": _rows}}
     else:
         output_data = {{"columns": [], "rows": _source_result if isinstance(_source_result, list) else []}}
 """)
@@ -579,16 +581,13 @@ def _module_top_level_imports(module: Any) -> tuple[dict[str, str], set[str]]:
     return bindings, relative
 
 
-def _module_top_level_names(module: Any) -> list[str]:
-    """All names bound at *module*'s top level (defs, classes, assignments,
+def _top_level_names(source: str) -> list[str]:
+    """All names bound at the top level of *source* (defs, classes, assignments,
     imports) -- used to describe what ``package="module"`` mode included.
     """
-    if module is None:
-        return []
     try:
-        source = inspect.getsource(module)
         tree = ast.parse(source)
-    except (OSError, TypeError, SyntaxError):
+    except SyntaxError:
         return []
     names: set[str] = set()
     for node in tree.body:
@@ -682,6 +681,7 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
     included_imports: dict[str, str] = {}
     included_constants: dict[str, Any] = {}
     included_functions: dict[str, Callable] = {}
+    task_results: set[str] = set()  # the names it has in this module
     errors: list[str] = []
 
     errors.extend(_capture_closure(func, module, included_constants, included_functions))
@@ -698,6 +698,9 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
                 continue
             if name in relative_imports:
                 relative_errors.append(name)
+                continue
+            if module_globals.get(name) is TaskResult:
+                task_results.add(name)
                 continue
             if name in import_bindings:
                 included_imports[name] = import_bindings[name]
@@ -754,6 +757,9 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
         )
 
     parts: list[str] = []
+    if task_results:
+        # The server does not have this package.
+        parts.append(task_result_source(task_results))
     for stmt in sorted(set(included_imports.values())):
         parts.append(stmt)
     if included_imports:
@@ -771,7 +777,7 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
     parts.append(_extract_func_source(func, allow_freevars=True))
 
     included_names = sorted(
-        set(included_imports) | set(included_constants) | set(included_functions)
+        set(included_imports) | set(included_constants) | set(included_functions) | task_results
     )
     requires = _external_import_roots(set(included_imports.values()))
     source = "\n".join(parts)
@@ -784,7 +790,8 @@ def _package_task_auto(func: Callable) -> tuple[str, list[str], list[str]]:
 
 
 def _package_task_module(func: Callable) -> tuple[str, list[str], list[str]]:
-    """Return the entire source of *func*'s containing module, verbatim.
+    """Return the source of *func*'s containing module, without the statements
+    that define a pipeline (:class:`~brokoli.server_source.ServerSource`).
 
     The explicit ``package="module"`` escape hatch -- broader/heavier than
     auto-detection (the whole file ships, not just what's referenced) but
@@ -819,6 +826,15 @@ def _package_task_module(func: Callable) -> tuple[str, list[str], list[str]]:
     except SyntaxError:
         tree = None
     if tree is not None:
+        split = ServerSource(source)
+        missing = split.missing(func.__name__)
+        if missing:
+            raise PipelineError(
+                f'@task(package="module") can\'t deploy {func.__qualname__!r}: it uses '
+                f"{', '.join(sorted(missing))}, which is part of the definition of the "
+                "pipeline and does not exist when the task runs."
+            )
+        source = split.source
         for node in tree.body:
             if isinstance(node, ast.ImportFrom) and node.level > 0:
                 raise PipelineError(
@@ -830,7 +846,7 @@ def _package_task_module(func: Callable) -> tuple[str, list[str], list[str]]:
                 )
     bindings, _relative = _module_top_level_imports(module)
     requires = _external_import_roots(set(bindings.values()))
-    return textwrap.dedent(source), _module_top_level_names(module), requires
+    return textwrap.dedent(source), _top_level_names(source), requires
 
 
 def _external_import_roots(statements: Iterable[str]) -> list[str]:

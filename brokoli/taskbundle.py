@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 from brokoli.interface_inference import infer_task_interface
+from brokoli.server_source import ServerSource
 from brokoli.typed_values import typed_arguments_source
 
 # Format value the task_bundle IR reference must equal (core taskbundle.Format).
@@ -125,6 +126,9 @@ def _is_stdlib(name: str) -> bool:
     if spec is None or not spec.origin:
         return False
     origin = os.path.realpath(spec.origin)
+    # What is installed lives in a folder inside the standard library's.
+    if {"site-packages", "dist-packages"} & set(origin.split(os.sep)):
+        return False
     return any(origin == d or origin.startswith(d + os.sep) for d in _STDLIB_DIRS)
 
 
@@ -470,13 +474,14 @@ def _add_module_file(files: dict[str, str], root: str, abs_path: str) -> None:
             content = f.read()
     except (OSError, UnicodeError) as exc:
         _refuse(rel, f"could not read source file for packaging: {exc}")
-    files[rel] = content
-    _ensure_package_chain(files, root, rel)
-
     try:
+        content = ServerSource(content).source
         tree = ast.parse(content, filename=rel)
     except SyntaxError as exc:
         _refuse(rel, f"source does not parse: {exc}")
+    files[rel] = content
+    _ensure_package_chain(files, root, rel)
+
     # ast.walk, not tree.body: an import statement inside a function body
     # (a lazy import, one guarded by try/except for an optional
     # dependency, one inside an if-block) is invisible to a top-level-only
@@ -563,6 +568,13 @@ def package_task_project(
         raise BundleError(
             f"task module {module_file!r} is outside project root {root!r}; "
             "pass project_root= to package its project"
+        )
+
+    missing = ServerSource(inspect.getsource(module)).missing(func.__name__)
+    if missing:
+        raise BundleError(
+            f"cannot package {func.__qualname__!r}: it uses {', '.join(sorted(missing))}, which "
+            "is part of the definition of the pipeline and does not exist when the task runs"
         )
 
     files: dict[str, str] = {}

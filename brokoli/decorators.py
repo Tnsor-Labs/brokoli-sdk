@@ -93,14 +93,18 @@ def task(
     once it runs remotely.
 
     Pass ``package="module"`` to skip auto-detection and deploy the task's
-    *entire* containing module verbatim instead -- broader/heavier (the
-    whole file ships, including unrelated top-level code) but an escape
-    hatch for cases auto-detection can't handle, e.g. a task that
-    legitimately needs a whole helper module of dependencies::
+    *entire* containing module instead -- broader/heavier (unrelated
+    top-level code ships too) but an escape hatch for cases auto-detection
+    can't handle, e.g. a task that uses an object made at module level. The
+    module may be the pipeline file itself: the statements that define the
+    pipeline are left out, because the server does not have this package::
 
-        @task(package="module")
-        def clean(rows):
-            return heavy_helpers.transform(rows)
+        CODE = re.compile(r"[A-Z]{2}-\\d+")
+
+        with Pipeline("Orders") as p:
+            @task(package="module")
+            def clean(rows):
+                return [r for r in rows if CODE.fullmatch(r["code"])]
 
     Pass ``package="bundle"`` (ADR-031) to package the task's *project* —
     its containing module, its relative imports, and its same-repo helper

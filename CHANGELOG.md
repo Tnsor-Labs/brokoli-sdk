@@ -13,6 +13,22 @@ those are called out explicitly.
   saved, also a helper module or an SQL file that the pipeline uses. An error is
   printed and does not end the watch. It takes the place of the server's own
   `brokoli dev`, which never sent a change to the server.
+- **A task in the pipeline file can be deployed with its whole module.**
+  `@task(package="module")` failed at run time there, because the module started
+  with an import of `brokoli`, which the server does not have, and
+  `package="bundle"` was refused for the same reason. What defines the pipeline
+  is now left out of the deployed module. A task that needs a part of it when it
+  runs is refused when the pipeline is built.
+
+### Fixed
+
+- **A task that returns a `TaskResult` runs.** It needed the `brokoli` package on
+  the server, and nothing said so before the run failed. The class is deployed
+  with the task now. It also takes the rows a task was given when there are
+  10,000 of them or more, which it refused as "not a list".
+- **On Python 3.9, `package="bundle"` refuses a module that is not part of the
+  project**, as on every later version. An installed package was taken for a part
+  of the standard library, and the task failed on the server.
 
 ## 0.13.0 - 2026-12-24
 
