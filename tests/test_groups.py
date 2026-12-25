@@ -170,6 +170,49 @@ def test_per_item_condition_inside_a_group():
     }
 
 
+def test_a_group_can_start_with_a_condition():
+    with Pipeline("cond") as p:
+        t = source_db("Tables", query="SELECT 1", conn_id="w", node_key="t")
+        with group("Per table", map=Map(over=t), collect="none", node_key="g"):
+            gate = condition_node("Gate", expression="row_count > 0", node_key="gate")
+            keep = transform("Keep", rules=[], node_key="keep")
+            skip = transform("Skip", rules=[], node_key="skip")
+            gate.when(keep)
+            gate.otherwise(skip)
+            union("Both", keep, skip, node_key="both")
+
+    grp = next(n for n in p.to_json()["nodes"] if n["id"] == "g")
+    assert {(e["from"], e["to"], e.get("condition")) for e in grp["edges"]} == {
+        ("gate", "keep", True),
+        ("gate", "skip", False),
+        ("keep", "both", None),
+        ("skip", "both", None),
+    }
+
+
+def test_a_condition_in_a_group_takes_one_input():
+    with Pipeline("cond"):
+        t = source_db("Tables", query="SELECT 1", conn_id="w")
+        with pytest.raises(PipelineError, match="exactly one input.*got 2"):
+            with group("Per table", map=Map(over=t)):
+                read = code("Read", script="output_data = rows")
+                left = transform("Left", input=read, rules=[])
+                right = transform("Right", input=read, rules=[])
+                gate = condition_node("Gate", input=left, expression="row_count > 0")
+                right >> gate
+                gate.when(transform("Keep", rules=[]))
+
+
+def test_a_condition_before_the_group_still_needs_an_input():
+    with Pipeline("cond"):
+        t = source_db("Tables", query="SELECT 1", conn_id="w")
+        gate = condition_node("Gate", expression="row_count > 0")
+        with group("Per table", map=Map(over=t)):
+            code("Read", script="output_data = rows")
+        with pytest.raises(PipelineError, match="exactly one input.*got 0"):
+            gate.when(transform("Keep", rules=[]))
+
+
 # -- Execution-feature gate -------------------------------------------------
 
 
