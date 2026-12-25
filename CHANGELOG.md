@@ -7,6 +7,13 @@ those are called out explicitly.
 
 ## Unreleased
 
+### Added
+
+- **`brokoli deploy --watch`** stays running and deploys again whenever a file is
+  saved, also a helper module or an SQL file that the pipeline uses. An error is
+  printed and does not end the watch. It takes the place of the server's own
+  `brokoli dev`, which never sent a change to the server.
+
 ## 0.13.0 - 2026-12-24
 
 ### Added

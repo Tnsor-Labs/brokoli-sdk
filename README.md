@@ -622,6 +622,9 @@ brokoli deploy pipeline.py --server http://localhost:9900 --api-key $API_KEY
 # Deploy all pipelines in a directory
 brokoli deploy pipelines/ --server http://localhost:9900
 
+# Deploy again whenever a file is saved
+brokoli deploy pipeline.py --server http://localhost:9900 --watch
+
 # Validate without deploying
 brokoli validate pipeline.py --server http://localhost:9900
 
@@ -643,6 +646,11 @@ brokoli deploy pipeline.py --skip-validation
 # Trusted legacy servers without GET /api/capabilities only
 brokoli deploy pipeline.py --allow-legacy-server
 ```
+
+`--watch` looks at the `.py`, `.sql`, `.yaml` and `.yml` files next to the
+pipeline and below, so saving a helper that it imports deploys it again too. In
+a directory, only the pipeline files that you saved are deployed. A file with an
+error prints it, and the watch goes on.
 
 `deploy` and `validate` verify the target server's supported pipeline IR
 versions before ordinary validation or persistence. Compatibility failures

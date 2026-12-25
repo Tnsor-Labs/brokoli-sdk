@@ -16,6 +16,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def no_real_server(monkeypatch, tmp_path_factory):
+    """Keep every test, and every process it starts, away from a real server.
+
+    Without a server named, the SDK uses the hosted one, with the sign-in that
+    the person running the tests has stored.
+    """
+    monkeypatch.setenv("BROKOLI_SERVER", "http://127.0.0.1:9")
+    monkeypatch.setenv(
+        "BROKOLI_CREDENTIALS", str(tmp_path_factory.mktemp("sign-in") / "credentials.json")
+    )
+    monkeypatch.delenv("BROKOLI_TOKEN", raising=False)
+    monkeypatch.delenv("BROKOLI_WORKSPACE", raising=False)
+
+
 class FakeBrokoli(BaseHTTPRequestHandler):
     """A scriptable stand-in for the server's run-ops API surface.
 
