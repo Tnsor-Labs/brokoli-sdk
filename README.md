@@ -91,6 +91,10 @@ Pipeline("Report", depends_on=[
 ])
 ```
 
+A dependency holds a run back until the other pipeline has succeeded. With
+`trigger=True` it starts the pipeline instead, and holds nothing back. Name each
+pipeline once.
+
 A server before 0.32.0 finds an upstream only by the id it gave it, which is in
 the pipeline's URL.
 

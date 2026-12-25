@@ -20,6 +20,16 @@ those are called out explicitly.
   is now left out of the deployed module. A task that needs a part of it when it
   runs is refused when the pipeline is built.
 
+### Changed
+
+- **Naming a pipeline twice in `depends_on` is refused**, also once by its name
+  and once in a `Dependency`. The server uses only one of the entries, so
+  `["orders", Dependency("orders", trigger=True)]` started the pipeline after
+  `orders` and did not hold it back.
+- **`Dependency(trigger=True, within=...)` is refused.** The server reads the time
+  limit of a gate only. The description of `trigger` said that it "also" starts
+  the pipeline, but a trigger never holds a run back.
+
 ### Fixed
 
 - **A task that returns a `TaskResult` runs.** It needed the `brokoli` package on

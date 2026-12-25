@@ -23,14 +23,14 @@ def test_a_dependency_is_a_name_a_pipeline_or_a_rule():
         depends_on=[
             "customers",
             orders,
-            Dependency(orders, trigger=True, when_paused=True),
+            Dependency(Pipeline("Prices"), trigger=True, when_paused=True),
             Dependency("rates", state="completed", within=timedelta(hours=24)),
             Dependency("stock", within=60),
         ]
     )
     assert doc["depends_on"] == ["customers", "orders"]
     assert doc["dependency_rules"] == [
-        {"pipeline_id": "orders", "state": "succeeded", "mode": "trigger", "when_paused": True},
+        {"pipeline_id": "prices", "state": "succeeded", "mode": "trigger", "when_paused": True},
         {"pipeline_id": "rates", "state": "completed", "mode": "gate", "within_seconds": 86400},
         {"pipeline_id": "stock", "state": "succeeded", "mode": "gate", "within_seconds": 60},
     ]
@@ -48,6 +48,7 @@ def test_without_rules_params_or_a_pause_the_document_is_what_it_was():
         (lambda: Dependency("a", state="success"), "must be one of"),
         (lambda: Dependency("a", when_paused=True), "needs trigger=True"),
         (lambda: Dependency("a", within=timedelta(hours=-1)), "must not be negative"),
+        (lambda: Dependency("a", trigger=True, within=60), "no effect with trigger=True"),
         (lambda: Pipeline("p", depends_on=[7]), "not int"),
         (lambda: Pipeline("p", depends_on=[Dependency("")]), "a dependency is a pipeline_id"),
     ],
@@ -55,6 +56,19 @@ def test_without_rules_params_or_a_pause_the_document_is_what_it_was():
 def test_a_dependency_the_server_would_refuse_is_refused(make, message):
     with pytest.raises(PipelineError, match=message):
         make()
+
+
+@pytest.mark.parametrize(
+    "depends_on",
+    [
+        ["orders", "orders"],
+        ["orders", Dependency("orders", trigger=True)],
+        [Dependency("orders"), Dependency(Pipeline("Orders"), trigger=True)],
+    ],
+)
+def test_a_pipeline_named_twice_is_refused(depends_on):
+    with pytest.raises(PipelineError, match="depends on 'orders' more than once"):
+        Pipeline("Report", depends_on=depends_on)
 
 
 def test_default_params_are_text():
