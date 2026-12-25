@@ -1007,7 +1007,7 @@ class ConditionRef(NodeRef):
         return self._route(other, False)
 
     def _route(self, other: Any, selected: bool) -> "NodeRef | _MultiRef":
-        incoming = sum(1 for _, to_id, _ in self.pipeline._edges if to_id == self.node_id)
+        incoming = self.pipeline._condition_inputs(self.node_id)
         if incoming != 1:
             raise PipelineError(
                 f"Condition node {self.node_id!r} must have exactly one input "
@@ -2614,6 +2614,12 @@ class Pipeline:
 
     # -- Private helpers ---------------------------------------------------
 
+    def _condition_inputs(self, node_id: str) -> int:
+        """The inputs of a condition. The first node of a group reads the item,
+        and no edge says so."""
+        incoming = sum(1 for _, to_id, _ in self._edges if to_id == node_id)
+        return 1 if incoming == 0 and node_id in self._node_group else incoming
+
     def _validate_conditional_routing(self) -> None:
         conditional_sources = {
             from_id for from_id, _, condition in self._edges if condition is not None
@@ -2633,7 +2639,7 @@ class Pipeline:
                 raise PipelineError(
                     f"Conditional edge source {source_id!r} must be a condition node."
                 )
-            incoming = sum(1 for _, to_id, _ in self._edges if to_id == source_id)
+            incoming = self._condition_inputs(source_id)
             if incoming != 1:
                 raise PipelineError(
                     f"Condition node {source_id!r} must have exactly one input; got {incoming}."

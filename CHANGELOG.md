@@ -39,6 +39,9 @@ those are called out explicitly.
 - **On Python 3.9, `package="bundle"` refuses a module that is not part of the
   project**, as on every later version. An installed package was taken for a part
   of the standard library, and the task failed on the server.
+- **A group can start with a condition that routes branches.** It was refused as a
+  condition without an input. The first node of a group reads the item, and the
+  server runs such a group. #164.
 
 ## 0.13.0 - 2026-12-24
 
