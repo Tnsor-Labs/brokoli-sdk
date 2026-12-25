@@ -182,15 +182,9 @@ class ServerSource:
         if bound:
             self.sdk.update(bound)
             self.pipeline |= {name for name, what in bound.items() if what != "TaskResult"}
-            others = (
-                []
-                if isinstance(node, ast.ImportFrom)
-                else [
-                    alias
-                    for alias in node.names
-                    if alias.name.split(".")[0] != _SDK  # type: ignore[attr-defined]
-                ]
-            )
+            others = []
+            if isinstance(node, ast.Import):
+                others = [a for a in node.names if a.name.split(".")[0] != _SDK]
             names = ", ".join(a.name + (f" as {a.asname}" if a.asname else "") for a in others)
             self.replace(node, f"import {names}" if names else "pass")
         elif isinstance(node, _Function):
