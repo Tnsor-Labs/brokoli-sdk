@@ -14,7 +14,7 @@ import re
 import textwrap
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
 
-from brokoli.dependencies import Dependency, pipeline_reference
+from brokoli.dependencies import Dependency, compile_dependencies
 from brokoli.exceptions import PipelineError
 from brokoli.mapping import Map, prepare_map
 from brokoli.resources import ResourceRef
@@ -2135,14 +2135,7 @@ class Pipeline:
         self.on_success = _coerce_hook("on_success", on_success)
         self.on_failure = _coerce_hook("on_failure", on_failure)
         self.on_node_failure = _coerce_hook("on_node_failure", on_node_failure)
-        # A plain name is a gate on success. Anything else is a rule.
-        self.depends_on: list[str] = []
-        self.dependency_rules: list[dict[str, Any]] = []
-        for upstream in depends_on or []:
-            if isinstance(upstream, Dependency):
-                self.dependency_rules.append(upstream.to_rule())
-            else:
-                self.depends_on.append(pipeline_reference(upstream))
+        self.depends_on, self.dependency_rules = compile_dependencies(name, depends_on)
         self.params = text_params(params)
         self.enabled = enabled
 

@@ -27,9 +27,10 @@ class Dependency:
     ``datetime.timedelta`` or a number of seconds, is how long ago that run may
     have finished.
 
-    With ``trigger=True`` it also starts this pipeline, each time a run of the
-    other ends in ``state``. A pipeline that is not enabled is started only
-    with ``when_paused=True``.
+    With ``trigger=True`` it starts this pipeline instead, each time a run of
+    the other ends in ``state``. It does not hold back a run that is started in
+    another way, such as by hand or by the schedule. A pipeline that is not
+    enabled is started only with ``when_paused=True``.
 
     Example::
 
@@ -55,6 +56,11 @@ class Dependency:
             )
         if self._within_seconds() < 0:
             raise PipelineError("Dependency(within=...) must not be negative.")
+        if self.trigger and self._within_seconds():
+            raise PipelineError(
+                "Dependency(within=...) has no effect with trigger=True: a trigger starts the "
+                "pipeline as soon as the other one's run ends, and never holds a run back."
+            )
 
     def _within_seconds(self) -> int:
         if isinstance(self.within, datetime.timedelta):
@@ -83,3 +89,31 @@ def pipeline_reference(pipeline: "Union[str, Pipeline]") -> str:
             f"a dependency is a pipeline_id or a Pipeline, not {type(pipeline).__name__}"
         )
     return reference
+
+
+def compile_dependencies(
+    pipeline: str, depends_on: "list[str | Pipeline | Dependency] | None"
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """``depends_on`` and ``dependency_rules``, the two fields of the document.
+
+    A plain name is a gate on success. Anything else is a rule. The server uses
+    one of the entries that name the same pipeline and ignores the rest, so a
+    gate and a trigger on one pipeline would be only one of them.
+    """
+    names: list[str] = []
+    rules: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for upstream in depends_on or []:
+        if isinstance(upstream, Dependency):
+            rules.append(upstream.to_rule())
+            reference = rules[-1]["pipeline_id"]
+        else:
+            reference = pipeline_reference(upstream)
+            names.append(reference)
+        if reference in seen:
+            raise PipelineError(
+                f"Pipeline {pipeline!r} depends on {reference!r} more than once. The server uses "
+                "only one of the entries, so keep the one you mean."
+            )
+        seen.add(reference)
+    return names, rules
