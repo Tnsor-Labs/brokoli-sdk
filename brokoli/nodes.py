@@ -1528,6 +1528,7 @@ _PLUGIN_CAPABILITIES = {
     "source": ["source", "dataset-output"],
     "sink": ["sink"],
     "transform": ["compute", "dataset-output"],
+    "action": ["compute", "dataset-output"],
 }
 
 
@@ -1548,9 +1549,13 @@ def plugin(
     of the plugin's streams to read or write. ``config`` holds the plugin's own
     settings. The plugin must be installed on the server before the deploy.
 
-    ``kind`` is ``"source"``, ``"sink"`` or ``"transform"``, as the plugin
-    declares. Leave it out when ``type`` starts with ``source_`` or ``sink_``,
-    or is a transform.
+    ``kind`` is ``"source"``, ``"sink"``, ``"transform"`` or ``"action"``, as the
+    plugin declares. Leave it out when ``type`` starts with ``source_`` or
+    ``sink_``, or is a transform. An action does something, with or without an
+    ``input``, so a pipeline can start with one.
+
+    A node type that uses saved connections gets the ones that ``config`` names
+    in ``conn_id`` or in the list ``connections``.
 
     Example::
 
@@ -1568,7 +1573,7 @@ def plugin(
         raise PipelineError(
             f"plugin({name!r}): kind={kind!r} must be one of {tuple(_PLUGIN_CAPABILITIES)}"
         )
-    if kind != "transform" and not stream:
+    if kind in ("source", "sink") and not stream:
         raise PipelineError(f"plugin({name!r}): a {kind} needs stream=")
     settings = _build_config(dict(config or {}), {"stream": UNSET if stream is None else stream})
     return _register_node(

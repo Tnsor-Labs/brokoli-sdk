@@ -109,6 +109,13 @@ def test_the_kind_is_the_plugins_when_the_type_does_not_say_it():
     assert kinds == [["source", "dataset-output"], ["compute", "dataset-output"]]
 
 
+def test_a_pipeline_can_start_with_an_action():
+    with Pipeline("p") as p:
+        plugin("Refresh", "acme_refresh", config={"conn_id": "acme"}, kind="action")
+    result = validate_pipeline(p)
+    assert (result.errors, result.warnings) == ([], [])
+
+
 @pytest.mark.parametrize(
     "make, message",
     [

@@ -135,6 +135,7 @@ call("Name", "other-pipeline", params={"day": "${run.date}"})
 
 # Run a node that a plugin on the server provides
 plugin("Name", "source_acme", stream="orders", config={"region": "emea"})
+plugin("Name", "acme_refresh", kind="action", config={"conn_id": "acme"})
 ```
 
 #### Reading the newest file, and moving it aside
