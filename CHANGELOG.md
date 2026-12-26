@@ -7,6 +7,8 @@ those are called out explicitly.
 
 ## Unreleased
 
+## 0.14.0 - 2026-12-26
+
 ### Added
 
 - **`brokoli deploy --watch`** stays running and deploys again whenever a file is
