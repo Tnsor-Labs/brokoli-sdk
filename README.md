@@ -905,3 +905,8 @@ Apache 2.0
 
 Please read our [Code of Conduct](CODE_OF_CONDUCT.md), which describes our
 community standards and how to report a concern.
+
+## Security
+
+Please do not report security vulnerabilities through public issues. See [SECURITY.md](SECURITY.md) for how to report one privately.
+
