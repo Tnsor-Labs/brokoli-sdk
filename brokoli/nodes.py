@@ -964,7 +964,7 @@ def sink_db(
     * ``"overwrite"`` -- clear the table first, then add the rows.
     * ``"upsert"`` -- insert, updating rows that collide on ``key_columns``
       (required for upsert; the conflict target). Supported on Postgres,
-      SQLite, and MySQL.
+      SQLite and MySQL, and on Oracle by a server newer than 0.34.1.
 
     ``truncate=True`` clears an ``overwrite`` with ``TRUNCATE`` instead of
     ``DELETE``. A DELETE leaves one dead row behind per row removed, so a
@@ -975,16 +975,16 @@ def sink_db(
         DELETE     7013ms   500,000 dead rows   137 MB
         TRUNCATE   2591ms           0 dead rows  13 MB
 
-    ``create_table=True`` creates the table from the input's columns when
-    it does not exist. ``table_engine`` sets the engine of a table created
-    on ClickHouse (``"MergeTree"`` when unset).
-
-    It is off by default because it is not free: TRUNCATE takes a lock
+    ``truncate`` is off by default because it is not free: TRUNCATE takes a lock
     that blocks anything *reading* the table for the whole load, where
     DELETE lets readers keep seeing the previous contents until the write
     commits. Turn it on for a table nothing queries mid-load; leave it off
     for one backing a dashboard. Ignored on SQLite, which has no TRUNCATE
     and already optimises a whole-table DELETE into the same thing.
+
+    ``create_table=True`` creates the table from the input's columns when
+    it does not exist. ``table_engine`` sets the engine of a table created
+    on ClickHouse (``"MergeTree"`` when unset).
 
     Example::
 
