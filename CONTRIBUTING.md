@@ -74,3 +74,8 @@ publish):
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Please
 read it before contributing; it covers our community standards and how to
 report a concern to the maintainers.
+
+## Security
+
+Please do not report security vulnerabilities through public issues. See [SECURITY.md](SECURITY.md) for how to report one privately.
+
