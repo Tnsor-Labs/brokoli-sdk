@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterator
 from brokoli.mapping import MAPPABLE_SINKS
 from brokoli.pagination import VALID_PAGINATION_STRATEGIES
 from brokoli.parsing import ParseError  # noqa: F401 — re-exported for consumers
+from brokoli.pipeline import NODE_TYPES
 
 REQUEST_TIMEOUT = 10
 
@@ -1064,17 +1065,20 @@ def validate_pipeline(
 
     if not has_source:
         fed = {edge["to"] for edge in data.get("edges", [])}
-        starts = any(
-            n["type"] in ("code", "bash", "wait") and n["id"] not in fed for n in data["nodes"]
-        )
-        result.add_warning(
-            "",
-            "capabilities",
-            "Pipeline has no source node: servers up to v0.31 refuse it. If its first step "
-            "is a function that only produces rows, declare it with @source"
-            if starts
-            else "Pipeline has no source node: every node needs an input, so nothing can start it",
-        )
+        first = {n["type"] for n in data["nodes"] if n["id"] not in fed}
+        if first & {"code", "bash", "wait"}:
+            result.add_warning(
+                "",
+                "capabilities",
+                "Pipeline has no source node: servers up to v0.31 refuse it. If its first step "
+                "is a function that only produces rows, declare it with @source",
+            )
+        elif first <= NODE_TYPES:  # another one is a plugin's, and the server knows its kind
+            result.add_warning(
+                "",
+                "capabilities",
+                "Pipeline has no source node: every node needs an input, so nothing can start it",
+            )
 
     # Edge validation
     for edge in data.get("edges", []):
