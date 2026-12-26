@@ -7,6 +7,12 @@ those are called out explicitly.
 
 ## Unreleased
 
+### Added
+
+- **`sink_file(part_size_mb=...)`** sets the size of the parts in which a file goes
+  up to S3 or Azure, for a file of more than 156 GiB on S3 or 781 GiB on Azure.
+  Needs a server newer than 0.34.1.
+
 ## 0.14.0 - 2026-12-26
 
 ### Added

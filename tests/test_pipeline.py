@@ -457,10 +457,13 @@ class TestNodeTypes:
 
     def test_sink_file(self):
         with Pipeline("test") as p:
-            n = sink_file("Out", path="/out.csv", format="csv", compress="gzip")
+            n = sink_file("Out", path="/out.csv", format="csv", compress="gzip", part_size_mb=64)
+            plain = sink_file("Plain", path="/plain.csv")
 
         node = p._nodes[n.node_id]
         assert node["config"]["compress"] == "gzip"
+        assert node["config"]["part_size_mb"] == 64
+        assert "part_size_mb" not in p._nodes[plain.node_id]["config"]
 
     def test_sink_api(self):
         with Pipeline("test") as p:

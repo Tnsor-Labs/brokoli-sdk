@@ -721,3 +721,25 @@ def test_a_transform_rule_is_checked_as_the_server_does(rule, problem):
         assert errors == []
     else:
         assert len(errors) == 1 and problem in errors[0]
+
+
+@pytest.mark.parametrize(
+    "part, conn, refused, warned",
+    [
+        (64, "s3", False, False),
+        (5, "s3", False, False),
+        (1024, "s3", False, False),
+        ("${param.part}", "s3", False, False),
+        (64, None, False, True),
+        (4, "s3", True, False),
+        (1025, "s3", True, False),
+        (5.5, "s3", True, False),
+    ],
+)
+def test_sink_file_checks_the_size_of_a_part(part, conn, refused, warned):
+    options = {"conn_id": conn} if conn else {}
+    with Pipeline("p") as p:
+        sink_file("Out", source_file("In", path="in.csv"), path="o.csv", part_size_mb=part, **options)
+    result = validate_pipeline(p)
+    assert ["part_size_mb"] * refused == [e.field for e in result.errors]
+    assert ["part_size_mb"] * warned == [w.field for w in result.warnings if w.node_name == "Out"]

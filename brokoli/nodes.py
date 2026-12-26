@@ -1032,6 +1032,7 @@ def sink_file(
     dialect: Any = UNSET,
     create_table: Any = UNSET,
     batch_size: Any = UNSET,
+    part_size_mb: Any = UNSET,
 ) -> NodeRef:
     """File sink -- write data to a file as CSV, JSON or SQL.
 
@@ -1058,6 +1059,13 @@ def sink_file(
 
         sink_file("Per region", input=data, path="reports/${item.region}.csv",
                   map=Map(over=data, group_by="region"))
+
+    A file on S3 or Azure goes up in parts, and those stores accept 10,000 and
+    50,000 of them. ``part_size_mb`` is the size of one, from 5 to 1024 MiB (16).
+    A file of more than 156 GiB on S3, or 781 GiB on Azure, needs a larger one::
+
+        sink_file("Archive", input=data, path="archive/events.csv",
+                  conn_id="exports-s3", part_size_mb=64)
     """
     optional: dict = {
         "compress": compress,
@@ -1066,6 +1074,7 @@ def sink_file(
         "dialect": dialect,
         "create_table": create_table,
         "batch_size": batch_size,
+        "part_size_mb": part_size_mb,
     }
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["pool"] = pool

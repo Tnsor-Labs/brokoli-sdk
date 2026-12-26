@@ -692,6 +692,17 @@ def _validate_sink_file(name: str, config: dict[str, Any], result: ValidationRes
         for option in ("table", "dialect", "create_table", "batch_size"):
             if option in config:
                 result.add_warning(name, option, f"{option} is only used with format='sql'")
+    part = config.get("part_size_mb")
+    if isinstance(part, (int, float)) and not (part % 1 == 0 and 5 <= part <= 1024):
+        result.add_error(
+            name,
+            "part_size_mb",
+            f"part_size_mb is {part}; it must be a whole number from 5 to 1024",
+        )
+    if part is not None and not config.get("conn_id"):
+        result.add_warning(
+            name, "part_size_mb", "part_size_mb is only used with a conn_id of S3 or Azure"
+        )
 
 
 def _validate_call(name: str, config: dict[str, Any], result: ValidationResult) -> None:
