@@ -47,17 +47,14 @@ with Pipeline("my_pipeline", schedule="0 6 * * *") as p:
 ```
 
 ```bash
+# Check the pipeline without deploying it
 brokoli compile my_pipeline.py --check
+
 # Deploy to Brokoli server (validates first)
 brokoli deploy my_pipeline.py --server http://localhost:9900
 
 # Pipeline appears in the visual editor instantly
 ```
-
-## Before you build a pipeline
-
-1. Install the SDK with `pip install brokoli`.
-2. Start from the Quick Start example above, which imports `Pipeline`, `task`, `source_api`, `quality_check`, and `sink_file` from `brokoli`.
 
 ## Core Concepts
 
