@@ -6,7 +6,7 @@ It is the authoring library for Brokoli, the open-source ETL/ELT platform. You w
 
 ## Which Python versions are supported?
 
-Use Python 3.11 or newer, as declared by `requires-python` in `pyproject.toml`. If installation fails, check the active Python version in the environment where you ran the install command.
+Use Python 3.9 or later, as declared by `requires-python` in `pyproject.toml`. If installation fails, check the active Python version in the environment where you ran the install command.
 
 ## Do I need a Brokoli account to try the SDK?
 
