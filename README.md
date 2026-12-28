@@ -54,6 +54,11 @@ brokoli deploy my_pipeline.py --server http://localhost:9900
 # Pipeline appears in the visual editor instantly
 ```
 
+## Before you build a pipeline
+
+1. Install the SDK with `pip install brokoli`.
+2. Start from the Quick Start example above, which imports `Pipeline`, `task`, `source_api`, `quality_check`, and `sink_file` from `brokoli`.
+
 ## Core Concepts
 
 ### Pipeline
@@ -913,8 +918,3 @@ community standards and how to report a concern.
 Please do not report security vulnerabilities through public issues. See [SECURITY.md](SECURITY.md) for how to report one privately.
 
 
-## Before you build a pipeline
-
-1. Install the SDK with `pip install brokoli`.
-2. Check the [developer experience roadmap](docs/developer-experience-roadmap.md) for the current support boundaries before you rely on a planned feature.
-3. Start from the Quick Start example above, which imports `Pipeline`, `task`, `source_api`, `quality_check`, and `sink_file` from `brokoli`.
