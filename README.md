@@ -47,6 +47,7 @@ with Pipeline("my_pipeline", schedule="0 6 * * *") as p:
 ```
 
 ```bash
+brokoli compile my_pipeline.py --check
 # Deploy to Brokoli server (validates first)
 brokoli deploy my_pipeline.py --server http://localhost:9900
 
