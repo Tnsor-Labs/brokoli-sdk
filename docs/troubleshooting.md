@@ -10,17 +10,17 @@ This guide covers common problems when building pipelines with the Brokoli Pytho
 
 ## A pipeline does not run as expected
 
-1. Compile the pipeline to YAML first and check the output before deploying it.
+1. Run `brokoli compile my_pipeline.py --check` first. It needs no server.
 2. Run the smallest example from the `examples` directory. If that works, add your own steps back one at a time.
 3. Check the first error in the output, not only the final summary.
-4. Confirm that every connection and credential the pipeline uses is reachable from the machine running the code.
+4. A connection is reached from the Brokoli server, not from the machine running the code. If the server cannot reach it, check the connection in the web UI with **Test connection**.
 
 ## Authentication or connection errors
 
 - Verify that the credentials are current and have not expired or been rotated.
-- Use `${ENV_VAR}` placeholders in the YAML and let the runtime interpolate them, rather than putting literal secrets in pipeline code.
+- Keep passwords in a connection on the server, named with `conn_id`, and other secrets in a variable of type secret, written as `${var.api_key}`, rather than putting literal secrets in pipeline code. There is no `${ENV_VAR}` placeholder, so such a text would be left as it is.
 - Check host, port and database names for typing errors.
-- Test the connection outside the SDK, for example with the database client, to tell whether the problem is in the network, the credentials or the SDK.
+- Use **Test connection** in the web UI to tell whether the problem is in the network, the credentials or the SDK.
 - Never paste real credentials, tokens or connection strings into an issue or a log file.
 
 ## Type checking or lint failures in a contribution
@@ -29,4 +29,4 @@ This project uses mypy in strict mode and ruff. Run the checks described in [CON
 
 ## Still stuck?
 
-Search the existing issues first. If nothing matches, open a new issue with the SDK version from `brokoli --version`, the Brokoli server version, your Python version, your operating system, a small example that reproduces the problem and the full error, with secrets removed.
+Search the existing issues first. If nothing matches, open a new issue with the SDK version from `brokoli --version`, your Python version, the smallest pipeline that shows the problem, and the full error output. Remove credentials and private data before sharing.
