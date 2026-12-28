@@ -10,22 +10,31 @@ This guide covers common problems when building pipelines with the Brokoli Pytho
 
 ## A pipeline does not run as expected
 
-1. Run `brokoli compile my_pipeline.py --check` first. It needs no server.
-2. Run the smallest example from the `examples` directory. If that works, add your own steps back one at a time.
-3. Check the first error in the output, not only the final summary.
-4. A connection is reached from the Brokoli server, not from the machine running the code. If the server cannot reach it, check the connection in the web UI with **Test connection**.
+1. Run `brokoli compile my_pipeline.py --check` first. It says directly what is wrong with a pipeline, without you reading any YAML.
+2. Deploy the smallest example from the `examples` directory. The SDK describes and deploys a pipeline, and the Brokoli server runs it, so the Python code does not move any data itself. If that works, add your own steps back one at a time.
+3. Check the first error in the output, not only the final summary. For a run on the server, `brokoli status` and `brokoli logs` show what happened.
+4. A connection must be reachable from the machine that runs the Brokoli server, not from the machine running your code. If it is not reachable, check the connection in the web UI with **Test connection**.
 
 ## Authentication or connection errors
 
 - Verify that the credentials are current and have not expired or been rotated.
-- Keep passwords in a connection on the server, named with `conn_id`, and other secrets in a variable of type secret, written as `${var.api_key}`, rather than putting literal secrets in pipeline code. There is no `${ENV_VAR}` placeholder, so such a text would be left as it is.
+- Keep passwords in a connection on the server, named with `conn_id`, and other secrets in a variable of type secret, written as `${var.api_key}`, rather than putting literal secrets in pipeline code. There is no `${ENV_VAR}` placeholder, so such a text would be left as it is and the server would use it as the password.
 - Check host, port and database names for typing errors.
 - Use **Test connection** in the web UI to tell whether the problem is in the network, the credentials or the SDK.
 - Never paste real credentials, tokens or connection strings into an issue or a log file.
 
 ## Type checking or lint failures in a contribution
 
-This project uses mypy in strict mode and ruff. Run the checks described in [CONTRIBUTING.md](../CONTRIBUTING.md) locally and fix the first reported error before re-running, since later errors are often caused by the first one.
+Run the checks named in [CONTRIBUTING.md](../CONTRIBUTING.md) locally:
+
+```bash
+ruff check brokoli
+ruff format --check brokoli
+mypy brokoli
+pytest
+```
+
+Fix the first reported error before re-running, since later errors are often caused by the first one.
 
 ## Still stuck?
 
