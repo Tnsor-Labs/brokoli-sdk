@@ -47,6 +47,9 @@ with Pipeline("my_pipeline", schedule="0 6 * * *") as p:
 ```
 
 ```bash
+# Check the pipeline without deploying it
+brokoli compile my_pipeline.py --check
+
 # Deploy to Brokoli server (validates first)
 brokoli deploy my_pipeline.py --server http://localhost:9900
 
@@ -910,4 +913,5 @@ community standards and how to report a concern.
 ## Security
 
 Please do not report security vulnerabilities through public issues. See [SECURITY.md](SECURITY.md) for how to report one privately.
+
 
