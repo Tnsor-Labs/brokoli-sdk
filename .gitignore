@@ -11,3 +11,5 @@ build/
 .env
 # What a server started from here writes, as the contract tests do.
 brokoli-artifacts/
+# The key that such a server signs its sessions with.
+.brokoli-jwt-secret
