@@ -18,6 +18,8 @@ This guide covers common problems when building pipelines with the Brokoli Pytho
 ## Authentication or connection errors
 
 - Verify that the credentials are current and have not expired or been rotated.
+- If the server refuses your login, it wants a token: pass `--api-key` or set `BROKOLI_TOKEN`.
+- `brokoli validate` checks a pipeline against a server and runs nothing.
 - Keep passwords in a connection on the server, named with `conn_id`, and other secrets in a variable of type secret, written as `${var.api_key}`, rather than putting literal secrets in pipeline code. There is no `${ENV_VAR}` placeholder, so such a text would be left as it is and the server would use it as the password.
 - Check host, port and database names for typing errors.
 - Use **Test connection** in the web UI to tell whether the problem is in the network, the credentials or the SDK.
