@@ -2,7 +2,7 @@
 
 import pytest
 
-from brokoli import Pipeline, migrate, source_file
+from brokoli import Pipeline, migrate, sink_db, source_file
 from brokoli.compatibility import ServerCapabilities, node_type_problems
 from brokoli.validation import validate_pipeline
 
@@ -88,6 +88,28 @@ def test_what_it_can_do_is_accepted(options):
 def test_drift_policy_without_create_table_is_a_warning():
     warnings = validate_pipeline(_pipeline(**UPSERT, drift_policy="fail")).warnings
     assert "drift_policy" in [w.field for w in warnings]
+
+
+def _sink(**options):
+    with Pipeline("p", pipeline_id="p") as p:
+        sink_db("Copy", source_file("In", path="in.csv"), table="t", conn_id="c", **options)
+    return p
+
+
+@pytest.mark.parametrize("build", [lambda **o: _pipeline(**ENDS, query="q", **o), _sink])
+def test_which_row_of_a_key_an_upsert_writes(build):
+    def checked(**options):
+        pipeline = build(**options)
+        result = validate_pipeline(pipeline)
+        problems = [[p.field for p in found] for found in (result.errors, result.warnings)]
+        return pipeline.to_json()["nodes"][-1]["config"].get("dedup_policy"), *problems
+
+    upsert = {"mode": "upsert", "key_columns": ["id"]}
+    assert checked(**upsert) == (None, [], [])
+    for policy in ("latest", "first", "fail", "${param.policy}"):
+        assert checked(**upsert, dedup_policy=policy) == (policy, [], [])
+    assert checked(**upsert, dedup_policy="last") == ("last", ["dedup_policy"], [])
+    assert checked(mode="append", dedup_policy="first") == ("first", [], ["dedup_policy"])
 
 
 @pytest.mark.parametrize("upsert_endpoint", [True, False])

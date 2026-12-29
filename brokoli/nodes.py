@@ -954,6 +954,7 @@ def sink_db(
     table_engine: Any = UNSET,
     pool: Any = UNSET,
     map: Optional[Map] = None,
+    dedup_policy: Any = UNSET,
 ) -> NodeRef:
     """Database sink -- write a dataset to a table.
 
@@ -986,6 +987,11 @@ def sink_db(
     it does not exist. ``table_engine`` sets the engine of a table created
     on ClickHouse (``"MergeTree"`` when unset).
 
+    ``dedup_policy`` says which row an ``upsert`` writes when several rows of
+    the input have the same ``key_columns``: the ``"latest"`` (default), the
+    ``"first"``, or ``"fail"`` to stop the run before anything is written.
+    SQLite only knows ``"latest"``. Needs server 0.34.2.
+
     Example::
 
         with Pipeline("Load") as p:
@@ -1008,6 +1014,7 @@ def sink_db(
     _add_retry_timeout(optional, retries, retry_backoff, retry_delay, timeout)
     optional["create_table"] = create_table
     optional["table_engine"] = table_engine
+    optional["dedup_policy"] = dedup_policy
     optional["pool"] = pool
 
     config = _build_config({"table": table, "mode": mode}, optional)
@@ -1193,6 +1200,7 @@ def migrate(
     cdc: Any = UNSET,
     source_table: Any = UNSET,
     cdc_max_batch: Any = UNSET,
+    dedup_policy: Any = UNSET,
 ) -> DatasetRef:
     """Database migration -- copy rows from one database to another.
 
@@ -1251,6 +1259,8 @@ def migrate(
 
     These options need server 0.29.0 or newer.
 
+    ``dedup_policy`` is for ``mode="upsert"`` and works as in :func:`sink_db`.
+
     Example::
 
         with Pipeline("Replicate") as p:
@@ -1278,6 +1288,7 @@ def migrate(
         "cdc": cdc,
         "source_table": source_table,
         "cdc_max_batch": cdc_max_batch,
+        "dedup_policy": dedup_policy,
     }
     if cdc is True and not query and source_table is not UNSET and source_table:
         query = f"SELECT * FROM {source_table}"

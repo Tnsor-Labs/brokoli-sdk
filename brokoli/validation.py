@@ -615,6 +615,7 @@ _SINK_DB_MODES = {"append", "overwrite", "upsert"}
 _MIGRATE_MODES = {"append", "overwrite", "upsert"}
 _CURSOR_NULL_POLICIES = {"stop", "warn"}
 _DRIFT_POLICIES = {"add", "fail", "ignore"}
+_DEDUP_POLICIES = {"latest", "first", "fail"}
 _DELETE_POLICIES = {"soft_delete"}
 _RETRY_BACKOFFS = {"fixed", "exponential", "linear"}
 _SINK_FILE_FORMATS = {"csv", "json", "sql"}
@@ -664,6 +665,12 @@ def _validate_retry_delay(name: str, config: dict[str, Any], result: ValidationR
         )
 
 
+def _validate_dedup_policy(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    _validate_enum(name, config, "dedup_policy", _DEDUP_POLICIES, result)
+    if config.get("dedup_policy") and config.get("mode") != "upsert":
+        result.add_warning(name, "dedup_policy", "dedup_policy is only used with mode='upsert'")
+
+
 def _validate_sink_db(name: str, config: dict[str, Any], result: ValidationResult) -> None:
     if not config.get("table"):
         result.add_error(name, "table", "Sink DB requires a 'table'")
@@ -677,6 +684,7 @@ def _validate_sink_db(name: str, config: dict[str, Any], result: ValidationResul
             "Sink DB mode='upsert' requires 'key_columns' -- the column(s) a "
             "row collides on, e.g. key_columns=['id']",
         )
+    _validate_dedup_policy(name, config, result)
 
 
 def _validate_sink_file(name: str, config: dict[str, Any], result: ValidationResult) -> None:
@@ -811,6 +819,7 @@ def _validate_migrate(name: str, config: dict[str, Any], result: ValidationResul
             "Migrate mode='upsert' requires 'key_columns' -- the column(s) a "
             "row collides on, e.g. key_columns=['id']",
         )
+    _validate_dedup_policy(name, config, result)
     if "partition" in config:
         _validate_migrate_partition(name, config, result)
     _validate_migrate_reads(name, config, result)
