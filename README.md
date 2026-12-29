@@ -302,6 +302,10 @@ migrate("Follow orders", source_conn_id="shop", target_conn_id="warehouse",
 
 These options need server 0.29.0.
 
+When several rows of the input have the same `key_columns`, an upsert writes the last one.
+`dedup_policy="first"` takes the first instead, and `"fail"` stops the run before anything
+is written. It is an option of `sink_db` too, and needs server 0.34.2.
+
 Every node-producing API accepts `node_key=` for explicit logical identity:
 
 ```python
