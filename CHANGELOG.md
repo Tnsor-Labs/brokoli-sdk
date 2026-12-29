@@ -17,6 +17,11 @@ those are called out explicitly.
   to stop the run. Needs server 0.34.2.
 - **`plugin(kind="action")`** for a node type of a plugin that does something, with or
   without an input, so a pipeline can start with one. Needs a server newer than 0.34.1.
+- **A task can take its rows as one table.** With `pyarrow.Table` as the annotation of its first
+  parameter, a `@task` gets a table instead of a list of dicts, which is about 15 times faster for one
+  that computes with columns. It may return a table of pyarrow, polars or pandas. A returned
+  `pyarrow.Table` or polars frame also works on an older server, as rows. Taking one needs a server
+  newer than 0.35.1.
 - **A step of a plugin is validated before it runs.** `brokoli validate`, `brokoli deploy` and
   `Client.deploy` have the server validate a pipeline that uses a plugin. From 0.36.0 on, the
   server asks the plugin, which may know that a job does not exist or that an argument is wrong.

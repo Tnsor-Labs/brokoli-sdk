@@ -345,9 +345,34 @@ result = compute(input_data)
 ```
 
 - Functions receive `rows` (list of dicts) from upstream node
-- Return a list of dicts (rows) or a pandas DataFrame
+- Return a list of dicts (rows), a DataFrame of pandas or polars, or a `pyarrow.Table`
 - Imports inside functions are fine — only needed on the server, not at deploy time
 - Full pytest support — test functions locally before deploying
+
+#### Tables: a whole input at once
+
+With `pyarrow.Table` as the annotation of its first parameter, a task gets its
+input as one table. A task that computes with whole columns is many times faster
+on one, and uses much less memory:
+
+```python
+import pyarrow as pa
+import pyarrow.compute as pc
+
+@task
+def totals(orders: pa.Table) -> pa.Table:
+    total = pc.multiply(orders["amount"], orders["quantity"])
+    return orders.append_column("total", total)
+```
+
+- `pyarrow` has to be installed where the task runs. To deploy, it does not:
+  `import pyarrow as pa` may be under `if TYPE_CHECKING:`.
+- `pl.from_arrow(orders)` and `orders.to_pandas()` make a data frame of it, and
+  the task may return that data frame.
+- It needs a server that advertises the `task-tables-v1` execution feature. A
+  deploy to an older one is refused.
+- `package="bundle"` cannot take a table, since only the standard library can be
+  imported in a bundle.
 
 #### Module context — constants, helpers, and imports
 

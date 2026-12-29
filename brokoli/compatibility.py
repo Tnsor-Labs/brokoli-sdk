@@ -375,6 +375,10 @@ def required_execution_features(payload: dict[str, Any]) -> set[str]:
                 # travel together.
                 required.add("task-runtime-v1")
                 required.add("task-bundle-v2")
+            if config.get("input_as") == "table":
+                # A server from before tables passes the task a list of rows,
+                # and the task fails on it.
+                required.add("task-tables-v1")
             if node_type == "union":
                 required.add("union")
             elif node_type == "dataset_map":

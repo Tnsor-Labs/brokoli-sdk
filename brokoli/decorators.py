@@ -52,7 +52,8 @@ def task(
     """Wrap a Python function as a code node for general data processing.
 
     The decorated function receives ``rows`` (list of dicts) and should return
-    a list of dicts, a :class:`TaskResult`, or a pandas DataFrame.
+    a list of dicts, a :class:`TaskResult`, a DataFrame of pandas or polars, or a
+    ``pyarrow.Table``.
 
     Example::
 
@@ -65,6 +66,21 @@ def task(
             for r in rows:
                 r["domain"] = r["email"].split("@")[1]
             return rows
+
+    With ``pyarrow.Table`` as the annotation of its first parameter, the
+    function receives the rows as one table. A task that computes with whole
+    columns is many times faster on one::
+
+        import pyarrow as pa
+        import pyarrow.compute as pc
+
+        @task
+        def totals(orders: pa.Table) -> pa.Table:
+            total = pc.multiply(orders["amount"], orders["quantity"])
+            return orders.append_column("total", total)
+
+    That needs ``pyarrow`` where the task runs, and a server that advertises
+    the ``task-tables-v1`` execution feature.
 
     By default (``package="auto"``), a task's deployed source is more than
     just the isolated function body: any module-level constant or

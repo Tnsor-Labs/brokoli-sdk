@@ -161,6 +161,13 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
     # indexing it would load the whole input into memory.
     import inspect as _bk_inspect
     _bk_rows_types = (list, type(rows))
+    # A server that keeps an Arrow table names the file for it. A pandas frame
+    # that came of rows goes back as rows, and one that came of a table does not.
+    _bk_is_table = lambda _t: (
+        bool(globals().get("_output_table"))
+        and hasattr(_t, "__arrow_c_stream__")
+        and (hasattr(rows, "__arrow_c_stream__") or not type(_t).__module__.startswith("pandas"))
+    )
     _bk_supplied = globals().get("parameters") or {{}}
     {typed_arguments}_bk_names = list(_bk_inspect.signature({func_name}).parameters)[1:]
     _task_result = {func_name}(
@@ -180,9 +187,19 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
         # Documented passthrough: the task changed rows in place or has
         # nothing new to emit, so the node's input becomes its output.
         output_data = {{"columns": columns, "rows": rows}}
+    elif _bk_is_table(_task_result):
+        output_data = _task_result
+    elif hasattr(_task_result, 'to_dicts') and hasattr(_task_result, 'columns'):
+        # A polars DataFrame, on a server without tables.
+        output_data = {{"columns": list(_task_result.columns), "rows": _task_result.to_dicts()}}
     elif hasattr(_task_result, 'to_dict') and hasattr(_task_result, 'columns'):
         # A pandas-style DataFrame.
         output_data = {{"columns": list(_task_result.columns), "rows": _task_result.to_dict("records")}}
+    elif hasattr(_task_result, 'to_pylist') and hasattr(_task_result, 'column_names'):
+        # A pyarrow.Table, on a server without tables.
+        output_data = {{"columns": _task_result.column_names, "rows": _task_result.to_pylist()}}
+    elif isinstance(_task_result, dict) and _bk_is_table(_task_result.get("rows")):
+        output_data = _task_result
     elif isinstance(_task_result, dict) and "rows" in _task_result:
         # The task built the code node's own {{"columns", "rows"}} output itself.
         _bk_out_rows = _task_result.get("rows")
@@ -208,14 +225,14 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
         else:
             raise TypeError(
                 "task returned a list whose items are not all row dicts; return a list "
-                "of dicts, a TaskResult, a DataFrame, a {{'columns': ..., 'rows': ...}} "
+                "of dicts, a TaskResult, a DataFrame, a pyarrow.Table, a {{'columns': ..., 'rows': ...}} "
                 "dict, or None to pass the input through"
             )
     else:
         raise TypeError(
             "task returned %s, which is not rows; return a list of dicts, a TaskResult, "
-            "a DataFrame, a {{'columns': ..., 'rows': ...}} dict, or None to pass the "
-            "input through" % type(_task_result).__name__
+            "a DataFrame, a pyarrow.Table, a {{'columns': ..., 'rows': ...}} dict, or None "
+            "to pass the input through" % type(_task_result).__name__
         )
 """)
 
@@ -1422,9 +1439,18 @@ class _TaskWrapper:
         :meth:`__call__` and :meth:`expand` so a bundled task keeps its bundle
         whichever way it is mapped (#127).
         """
+        from brokoli.interface_inference import takes_table
+
+        table = takes_table(self._func)
         if self._package == "bundle":
             import brokoli.taskbundle as taskbundle
 
+            if table:
+                raise PipelineError(
+                    f'@task {self._name!r} takes a pyarrow.Table, which package="bundle" cannot '
+                    "give it: only the standard library can be imported in a task bundle. Use "
+                    'another package mode, such as package="module", or take rows.'
+                )
             bundle = taskbundle.package_task_project(self._func, self._name)
             self._pipeline._attach_bundle(bundle)
             return {
@@ -1446,6 +1472,8 @@ class _TaskWrapper:
             "script": call_script,
             **self._config,
         }
+        if table:
+            config["input_as"] = "table"
         if package_meta is not None:
             config["package"] = package_meta
         return config

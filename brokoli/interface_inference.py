@@ -197,6 +197,53 @@ def _dataset_port(annotation: Any, context: str) -> Optional[dict]:
     return {"kind": "dataset", "row": row_type}
 
 
+class _AnyOfArrow:
+    """Stands in for pyarrow where only a type checker imports it."""
+
+    def __getattr__(self, name: str) -> Any:
+        return Any
+
+
+_ARROW_NAMES = ("pa", "pyarrow")
+
+
+def takes_table(func: Callable) -> bool:
+    """Whether *func* asks for its rows as one table, with ``pyarrow.Table`` as
+    the annotation of its first parameter.
+
+    The annotation is compared by name, so pyarrow need not be installed where
+    the pipeline is deployed from: it may be imported under ``TYPE_CHECKING``,
+    or the annotation may be a string.
+    """
+    params = [
+        p
+        for p in inspect.signature(func).parameters.values()
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    if not params:
+        return False
+    annotation = params[0].annotation
+    if isinstance(annotation, str):
+        names = getattr(func, "__globals__", {})
+        module, _, name = annotation.strip("\"' ").rpartition(".")
+        if name == "Table" and module in _ARROW_NAMES and module not in names:
+            return True
+        annotation = _resolved(names, module, name)
+    return (
+        getattr(annotation, "__name__", None) == "Table"
+        and str(getattr(annotation, "__module__", "")).split(".")[0] == "pyarrow"
+    )
+
+
+def _resolved(names: dict, module: str, name: str) -> Any:
+    """The object that ``module.name``, or ``name``, is in *names*."""
+    parts = [*module.split("."), name] if module else [name]
+    value = names.get(parts[0])
+    for part in parts[1:]:
+        value = getattr(value, part, None)
+    return value
+
+
 def infer_task_interface(func: Callable) -> InferredInterface:
     """Infer a node interface and pipeline parameters from *func*'s
     signature -- the conventional ``@task`` shape ``def f(rows, **kwargs)
@@ -205,8 +252,10 @@ def infer_task_interface(func: Callable) -> InferredInterface:
     (ADR-032 section 8 rule 7); an unresolvable forward reference is
     treated the same as no annotation, not an error.
     """
+    names = getattr(func, "__globals__", {})
+    arrow = {name: _AnyOfArrow() for name in _ARROW_NAMES if name not in names}
     try:
-        hints = typing.get_type_hints(func)
+        hints = typing.get_type_hints(func, localns={**names, **arrow})
     except NameError:
         warnings.warn(
             f"brokoli: could not resolve type hints for {func.__qualname__} "
