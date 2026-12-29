@@ -61,6 +61,8 @@ class FakeBrokoli(BaseHTTPRequestHandler):
     trigger_shape = "run_id"  # or "id" or "nested"
     triggered: list = []
     deployed: list = []
+    validated: list = []
+    validation: dict | None = {"valid": True, "errors": [], "warnings": []}
     upserts = False  # whether the server creates or replaces by pipeline_id
     task_stored_digests: set = set()
     logs_shape = "list"  # or "wrapped"
@@ -138,6 +140,9 @@ class FakeBrokoli(BaseHTTPRequestHandler):
             return self._json(200, answer)
         if not self._authed():
             return self._json(401, {"error": "unauthenticated"})
+        if self.path == "/api/pipelines/validate":
+            cls.validated.append(self._read_body())
+            return self._json(200 if cls.validation else 404, cls.validation or {"error": "no"})
         if self.path.startswith("/api/task-bundles/"):
             digest = self.path.split("/")[3]
             length = int(self.headers.get("Content-Length") or 0)
@@ -317,6 +322,8 @@ def server():
     FakeBrokoli.trigger_shape = "run_id"
     FakeBrokoli.triggered = []
     FakeBrokoli.deployed = []
+    FakeBrokoli.validated = []
+    FakeBrokoli.validation = {"valid": True, "errors": [], "warnings": []}
     FakeBrokoli.upserts = False
     FakeBrokoli.logs_shape = "list"
     FakeBrokoli.log_entries = []

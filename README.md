@@ -141,6 +141,10 @@ plugin("Name", "source_acme", stream="orders", config={"region": "emea"})
 plugin("Name", "acme_refresh", kind="action", config={"conn_id": "acme"})
 ```
 
+`brokoli validate` and `brokoli deploy` have the server ask the plugin about its
+steps, if the plugin offers that. A step that cannot work, for example because the job
+that it names does not exist, is then found before the first run. It needs server 0.36.0.
+
 #### Reading the newest file, and moving it aside
 
 `pick="newest"` makes the file name in `path` a pattern and reads the most

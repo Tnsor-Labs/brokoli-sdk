@@ -17,6 +17,10 @@ those are called out explicitly.
   to stop the run. Needs server 0.34.2.
 - **`plugin(kind="action")`** for a node type of a plugin that does something, with or
   without an input, so a pipeline can start with one. Needs a server newer than 0.34.1.
+- **A step of a plugin is validated before it runs.** `brokoli validate`, `brokoli deploy` and
+  `Client.deploy` have the server validate a pipeline that uses a plugin. From 0.36.0 on, the
+  server asks the plugin, which may know that a job does not exist or that an argument is wrong.
+  A deploy stops then, unless it has `--skip-validation`.
 
 ## 0.14.0 - 2026-12-26
 

@@ -16,6 +16,8 @@ from brokoli.parsing import ParseError  # noqa: F401 — re-exported for consume
 from brokoli.pipeline import NODE_TYPES
 
 REQUEST_TIMEOUT = 10
+# The server gives its plugins 30 seconds to answer.
+PLUGIN_TIMEOUT = 40
 
 ALLOWED_DBT_COMMANDS = {"run", "test", "build", "seed", "snapshot", "compile", "ls"}
 
@@ -1023,6 +1025,8 @@ def validate_pipeline(
     - No orphan nodes (disconnected from the DAG)
     - conn_id references exist on the server (if server_url provided)
     - No duplicate node names
+    - What the server and its plugins say (if server_url is provided and the
+      pipeline has nodes of a plugin)
     """
     result = ValidationResult()
     data: dict[str, Any] = pipeline.to_json()
@@ -1220,11 +1224,50 @@ def validate_pipeline(
             if node["id"] not in connected and node["type"] not in _STANDALONE_TYPES:
                 result.add_warning(node["name"], "edges", "Node is disconnected from the DAG")
 
-    # Server-side validation (conn_id existence)
+    # Server-side validation
     if server_url:
         _validate_connections(data, server_url, auth_header, result, workspace)
+        # With an error of our own the server would only say the same again.
+        if result.valid and any(n["type"] not in NODE_TYPES for n in _walk_nodes(data["nodes"])):
+            _validate_plugin_nodes(data, server_url, auth_header, result, workspace)
 
     return result
+
+
+def _headers(auth_header: str, workspace: str) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    if auth_header:
+        headers["Authorization"] = auth_header
+    if workspace:
+        headers["X-Workspace-ID"] = workspace
+    return headers
+
+
+def _validate_plugin_nodes(
+    data: dict[str, Any],
+    server_url: str,
+    auth_header: str,
+    result: ValidationResult,
+    workspace: str,
+) -> None:
+    """Have the server validate the pipeline, which asks its plugins about their nodes."""
+    try:
+        req = urllib.request.Request(
+            f"{server_url}/api/pipelines/validate",
+            data=json.dumps(data).encode(),
+            headers={"Content-Type": "application/json", **_headers(auth_header, workspace)},
+        )
+        with urllib.request.urlopen(req, timeout=PLUGIN_TIMEOUT) as resp:
+            answer = json.loads(resp.read())
+        errors, warnings = list(answer["errors"] or []), list(answer.get("warnings") or [])
+    except Exception as exc:
+        # The deploy itself says what is wrong with a server that cannot be reached.
+        result.add_warning("", "server", f"{server_url} did not validate the pipeline: {exc}")
+        return
+    for message in errors:
+        result.add_error("", "server", message)
+    for message in warnings:
+        result.add_warning("", "server", message)
 
 
 def _validate_connections(
@@ -1244,14 +1287,10 @@ def _validate_connections(
     if not conn_ids_used:
         return
 
-    headers: dict[str, str] = {}
-    if auth_header:
-        headers["Authorization"] = auth_header
-    if workspace:
-        headers["X-Workspace-ID"] = workspace
-
     try:
-        req = urllib.request.Request(f"{server_url}/api/connections", headers=headers)
+        req = urllib.request.Request(
+            f"{server_url}/api/connections", headers=_headers(auth_header, workspace)
+        )
         resp = urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT)
         server_conns = json.loads(resp.read())
         server_conn_ids = {c.get("conn_id", c.get("id", "")) for c in server_conns}
