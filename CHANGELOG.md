@@ -28,6 +28,14 @@ those are called out explicitly.
 - **`BackendProcess` no longer stops the backend it tests.** Nobody read what the backend printed, so
   one that printed more than a pipe holds stood still, and the tests with it.
 
+### Changed
+
+- **Steps that stand alone.** A `bash()` or `dbt()` step and a plugin step of the
+  kind `action` need no edge when a pipeline has other steps, so two jobs that
+  have nothing to do with each other can share a schedule. Needs server 0.37; an
+  older one refuses the deploy. A step that does need an edge is reported once,
+  as an error, and no longer a second time as a warning.
+
 ## 0.15.0 - 2026-12-29
 
 ### Added

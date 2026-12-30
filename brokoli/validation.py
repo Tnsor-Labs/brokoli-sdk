@@ -35,9 +35,10 @@ VALID_JOIN_COLLISION_POLICIES = {"error", "prefix", "alias"}
 # exactly as the server leaves it out.
 _NO_OUTGOING_EDGE_TYPES = {"sink_file", "sink_db", "sink_api", "notify", "migrate"}
 
-# A pipeline of several nodes may hold these without an edge. The server
-# accepts a call so since 0.32.
-_STANDALONE_TYPES = {"migrate", "call"}
+# A pipeline of several nodes may hold these without an edge: they need no
+# input, and do their work whether or not anything reads their output. The
+# server accepts a call so since 0.32, and bash and dbt since 0.37.
+_STANDALONE_TYPES = {"migrate", "call", "bash", "dbt"}
 
 
 class ValidationIssue:
@@ -1190,12 +1191,17 @@ def validate_pipeline(
 
     if len(node_ids) > 1:
         for nid in node_ids:
-            if nid not in touched and types_by_id.get(nid) not in _STANDALONE_TYPES:
-                result.add_error(
-                    names_by_id[nid],
-                    "edges",
-                    "node is disconnected -- the server rejects this at save",
-                )
+            if nid in touched or types_by_id[nid] in _STANDALONE_TYPES:
+                continue
+            # An action of a plugin stands alone too, and a transform does not.
+            # Only the server knows which of them a node type is.
+            if types_by_id[nid] not in NODE_TYPES and "compute" in caps_by_id[nid]:
+                continue
+            result.add_error(
+                names_by_id[nid],
+                "edges",
+                "node is disconnected -- the server rejects this at save",
+            )
 
     # Cycle detection (Kahn's): the server rejects cycles at save time
     # since v0.10.10; catching them locally names the members instead of
@@ -1223,17 +1229,6 @@ def validate_pipeline(
             "edges",
             "Pipeline contains a cycle involving: " + ", ".join(members),
         )
-
-    # Orphan detection
-    connected: set[str] = set()
-    for edge in data.get("edges", []):
-        connected.add(edge["from"])
-        connected.add(edge["to"])
-
-    if len(data["nodes"]) > 1:
-        for node in data["nodes"]:
-            if node["id"] not in connected and node["type"] not in _STANDALONE_TYPES:
-                result.add_warning(node["name"], "edges", "Node is disconnected from the DAG")
 
     # Server-side validation
     if server_url:
