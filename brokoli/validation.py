@@ -14,6 +14,8 @@ from brokoli.mapping import MAPPABLE_SINKS
 from brokoli.pagination import VALID_PAGINATION_STRATEGIES
 from brokoli.parsing import ParseError  # noqa: F401 — re-exported for consumers
 from brokoli.pipeline import NODE_TYPES
+from brokoli.taskbundle import FORMAT as TASK_BUNDLE_FORMAT
+from brokoli.tasknode import FORMAT as TASK_NODE_FORMAT
 
 REQUEST_TIMEOUT = 10
 # The server gives its plugins 30 seconds to answer.
@@ -383,9 +385,6 @@ def _validate_quality_check(name: str, config: dict[str, Any], result: Validatio
         result.add_error(name, "rules", "Quality Check requires at least one rule")
 
 
-_TASK_BUNDLE_FORMAT = "task-bundle/1"
-
-
 def _is_bundle_digest(value: str) -> bool:
     """Content addresses have the shape core's taskbundle.IsDigest accepts:
     ``sha256:`` + 64 lowercase hex chars."""
@@ -424,31 +423,7 @@ def _validate_code(name: str, config: dict[str, Any], result: ValidationResult) 
             "(they are mutually exclusive on the server)",
         )
 
-    # task_bundle references a content-addressed project archive (ADR-031).
-    # Validate the same shape the server's validator accepts -- digest and
-    # format are the whole address.
-    if isinstance(task_bundle, dict) and task_bundle:
-        digest = task_bundle.get("digest")
-        if not isinstance(digest, str) or not _is_bundle_digest(digest):
-            result.add_error(
-                name,
-                "task_bundle.digest",
-                "task_bundle.digest must be a content address of the form "
-                "'sha256:' + 64 hex characters",
-            )
-        fmt = task_bundle.get("format")
-        if fmt != _TASK_BUNDLE_FORMAT:
-            result.add_error(
-                name,
-                "task_bundle.format",
-                f"task_bundle.format must be {_TASK_BUNDLE_FORMAT!r}",
-            )
-    elif task_bundle is not None and not isinstance(task_bundle, dict):
-        result.add_error(
-            name,
-            "task_bundle",
-            "'task_bundle' must be an object with 'digest' and 'format'",
-        )
+    _validate_task_bundle(name, task_bundle, TASK_BUNDLE_FORMAT, result)
 
     # ``.expand()`` (brokoli-sdk#2) attaches an "expansion" policy block
     # to an otherwise-ordinary "code" node instead of introducing a new
@@ -460,6 +435,41 @@ def _validate_code(name: str, config: dict[str, Any], result: ValidationResult) 
             "expansion",
             "expand() requires at least one keyword mapping a task "
             "parameter to a CollectionRef, e.g. .expand(file=files)",
+        )
+
+
+def _validate_task(name: str, config: dict[str, Any], result: ValidationResult) -> None:
+    if not config.get("task_bundle"):
+        result.add_error(name, "task_bundle", "Task node requires a 'task_bundle'")
+    _validate_task_bundle(name, config.get("task_bundle"), TASK_NODE_FORMAT, result)
+
+
+def _validate_task_bundle(
+    name: str, task_bundle: Any, bundle_format: str, result: ValidationResult
+) -> None:
+    """Check the reference to a content-addressed archive (ADR-031) as the
+    server does: digest and format are the whole address."""
+    if isinstance(task_bundle, dict) and task_bundle:
+        digest = task_bundle.get("digest")
+        if not isinstance(digest, str) or not _is_bundle_digest(digest):
+            result.add_error(
+                name,
+                "task_bundle.digest",
+                "task_bundle.digest must be a content address of the form "
+                "'sha256:' + 64 hex characters",
+            )
+        fmt = task_bundle.get("format")
+        if fmt != bundle_format:
+            result.add_error(
+                name,
+                "task_bundle.format",
+                f"task_bundle.format must be {bundle_format!r}",
+            )
+    elif task_bundle is not None and not isinstance(task_bundle, dict):
+        result.add_error(
+            name,
+            "task_bundle",
+            "'task_bundle' must be an object with 'digest' and 'format'",
         )
 
 
@@ -959,6 +969,7 @@ _NODE_VALIDATORS: dict[str, Callable[[str, dict[str, Any], ValidationResult], No
     "transform": _validate_transform,
     "quality_check": _validate_quality_check,
     "code": _validate_code,
+    "task": _validate_task,
     "bash": _validate_bash,
     "wait": _validate_wait,
     "apply_pipelines": _validate_apply_pipelines,
@@ -1079,7 +1090,7 @@ def validate_pipeline(
     if not has_source:
         fed = {edge["to"] for edge in data.get("edges", [])}
         first = {n["type"] for n in data["nodes"] if n["id"] not in fed}
-        if first & {"code", "bash", "wait"}:
+        if first & {"code", "task", "bash", "wait"}:
             result.add_warning(
                 "",
                 "capabilities",

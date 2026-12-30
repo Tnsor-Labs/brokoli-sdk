@@ -266,7 +266,7 @@ def _require_within_caps(files: dict[str, str], manifest_bytes: bytes) -> None:
 @dataclass(frozen=True)
 class TaskBundle:
     """One packaged task project: the deterministic archive plus its
-    self-description. ``digest`` is the value the code node's
+    self-description. ``digest`` is the value the node's
     ``task_bundle.digest`` must carry."""
 
     digest: str
@@ -280,8 +280,14 @@ class TaskBundle:
         if self.digest != digest_bytes(self.archive):
             raise BundleError("internal: bundle digest does not match its archive bytes")
 
+    @property
+    def upload_path(self) -> str:
+        """Where the server takes it: each format has a store of its own."""
+        store = "task-bundles" if self.manifest["format"] == FORMAT else "task-bundles-v2"
+        return f"/api/{store}/{self.digest}"
 
-def _build_digest() -> str:
+
+def build_digest(bundle_format: str) -> str:
     """Name the build tool + its version so identical source rebuilt by a
     different builder is distinguishable (ADR-031 source_digest/build_digest)."""
     version = "unknown"
@@ -291,7 +297,7 @@ def _build_digest() -> str:
         version = brokoli.__version__
     except Exception:  # pragma: no cover - exotic environment
         pass
-    return f"brokoli-python/{version};{FORMAT}"
+    return f"brokoli-python/{version};{bundle_format}"
 
 
 def _rel_parts(abs_path: str, root: str) -> str | None:
@@ -528,18 +534,14 @@ def _entry_source(import_line: str, func_name: str, typed_arguments: str) -> str
 # ---------------------------------------------------------------------------
 
 
-def package_task_project(
-    func: Callable,
-    task_name: str,
-    *,
-    project_root: str | None = None,
-) -> TaskBundle:
-    """Package *func*'s project as a task bundle (ADR-031 Python).
+def project_files(func: Callable, project_root: str | None = None) -> tuple[dict[str, str], str]:
+    """The files of *func*'s project that it needs, and the name to import its
+    module by.
 
     The entry module is *func*'s containing module, resolved together with
     its whole project-file import graph (relative imports and same-repo
     helpers bundled; stdlib imported but not shipped; anything else refused
-    by name). Returns a deterministic :class:`TaskBundle`.
+    by name).
     """
     import inspect
 
@@ -579,30 +581,43 @@ def package_task_project(
 
     files: dict[str, str] = {}
     _add_module_file(files, root, module_file)
+    return files, _module_default(entry_rel)
 
-    dotted = _module_default(entry_rel)
-    entry = ENTRY
+
+def package_task_project(
+    func: Callable,
+    task_name: str,
+    *,
+    project_root: str | None = None,
+) -> TaskBundle:
+    """Package *func*'s project (see :func:`project_files`) as a task bundle
+    (ADR-031 Python). Returns a deterministic :class:`TaskBundle`."""
+    files, dotted = project_files(func, project_root)
     with warnings.catch_warnings():
         # The task's own inference warns about a type it cannot map.
         warnings.simplefilter("ignore")
         parameters = infer_task_interface(func).parameters
-    entry_source = _entry_source(dotted, func.__name__, typed_arguments_source(parameters))
-    files[entry] = entry_source
+    files[ENTRY] = _entry_source(dotted, func.__name__, typed_arguments_source(parameters))
 
-    source_digest = digest_bytes(
-        b"\x00".join(f"{p}\x00{files[p]}".encode("utf-8") for p in sorted(files))
-    )
-    language_runtime = f">={sys.version_info.major}.{sys.version_info.minor}"
     manifest = {
         "format": FORMAT,
         "language": "python",
-        "entry": entry,
+        "entry": ENTRY,
         "files": sorted(files),
         "task_name": task_name,
-        "source_digest": source_digest,
-        "build_digest": _build_digest(),
-        "language_runtime": language_runtime,
+        "source_digest": source_digest(files),
+        "build_digest": build_digest(FORMAT),
+        "language_runtime": f">={sys.version_info.major}.{sys.version_info.minor}",
     }
+    return seal(files, ENTRY, task_name, manifest)
+
+
+def source_digest(files: dict[str, str]) -> str:
+    return digest_bytes(b"\x00".join(f"{p}\x00{files[p]}".encode("utf-8") for p in sorted(files)))
+
+
+def seal(files: dict[str, str], entry: str, task_name: str, manifest: dict[str, Any]) -> TaskBundle:
+    """The bundle of *files* and *manifest*, if the server would take it."""
     manifest_bytes = _json_manifest(manifest)
     _require_within_caps(files, manifest_bytes)
     archive_bytes = assemble(files, manifest)
@@ -613,9 +628,8 @@ def package_task_project(
             f"{MAX_BYTES}-byte cap ({_mib(MAX_BYTES)}); the largest files are "
             f"{_largest(_sized(files, manifest_bytes))} (ADR-031 Decision 6)"
         )
-    digest = digest_bytes(archive_bytes)
     return TaskBundle(
-        digest=digest,
+        digest=digest_bytes(archive_bytes),
         archive=archive_bytes,
         files=tuple(sorted(files)),
         entry=entry,

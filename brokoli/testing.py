@@ -51,6 +51,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -58,7 +59,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
-from typing import Any, Callable, Iterator
+from typing import IO, Any, Callable, Iterator
 
 from brokoli.client import APIError, Client, Run
 from brokoli.ir import canonical_json, diff_ir, normalize_ir
@@ -94,29 +95,30 @@ class BackendProcess:
         self.startup_timeout = startup_timeout
         self.env = dict(env or {})
         self.process: subprocess.Popen[bytes] | None = None
+        # A file, because nobody reads while the tests run: a backend that
+        # writes to a full pipe stops, and answers nothing any more.
+        self._output: IO[bytes] | None = None
 
     def __enter__(self) -> "BackendProcess":
         environment = os.environ.copy()
         environment.update(self.env)
         environment["BROKOLI_TEST_SERVER_URL"] = self.server
+        self._output = tempfile.TemporaryFile()
         self.process = subprocess.Popen(
             self.command,
             env=environment,
-            stdout=subprocess.PIPE,
+            stdout=self._output,
             stderr=subprocess.STDOUT,
         )
         deadline = time.monotonic() + self.startup_timeout
         health_url = f"{self.server}/health"
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                output = (
-                    self.process.stdout.read().decode(errors="replace")
-                    if self.process.stdout
-                    else ""
-                )
-                raise RuntimeError(
-                    f"backend exited with status {self.process.returncode}: {output[-2000:]}"
-                )
+                self._output.seek(0)
+                output = self._output.read().decode(errors="replace")
+                status = self.process.returncode
+                self.close()
+                raise RuntimeError(f"backend exited with status {status}: {output[-2000:]}")
             try:
                 with urllib.request.urlopen(health_url, timeout=1):
                     return self
@@ -126,6 +128,9 @@ class BackendProcess:
         raise TimeoutError(f"backend did not become healthy within {self.startup_timeout:.1f}s")
 
     def close(self) -> None:
+        if self._output is not None:
+            self._output.close()
+            self._output = None
         if self.process is None:
             return
         if self.process.poll() is None:

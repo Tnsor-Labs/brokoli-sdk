@@ -374,6 +374,66 @@ def totals(orders: pa.Table) -> pa.Table:
 - `package="bundle"` cannot take a table, since only the standard library can be
   imported in a bundle.
 
+#### Several inputs and outputs
+
+A task may return more than one result. Name the outputs, and return a dict with
+a value for each. Every output is then a step of its own to connect:
+
+```python
+from brokoli import Pipeline, sink_db, source_db, task
+
+with Pipeline("Payments") as p:
+    payments = source_db("Payments", query="SELECT * FROM payments", conn_id="shop")
+
+    @task(outputs=["orders", "refunds"])
+    def split(rows):
+        return {
+            "orders": [r for r in rows if r["amount"] >= 0],
+            "refunds": [r for r in rows if r["amount"] < 0],
+        }
+
+    @task
+    def report(paid, returned):
+        return [{"paid": len(paid), "returned": len(returned)}]
+
+    parts = split(payments)
+    parts["refunds"] >> sink_db("Refunds", conn_id="warehouse", table="refunds")
+    report(paid=parts["orders"], returned=parts["refunds"]) >> sink_db(
+        "Report", conn_id="warehouse", table="daily_report"
+    )
+```
+
+- `orders, refunds = split(payments)` does the same as `parts["orders"]`.
+- A task with several inputs takes one for each argument, in their order or by
+  name: `report(orders, returned=refunds)`. A task with one argument gets the
+  rows of one step only, also when you call it with two.
+- `outputs` may be a dict with a type for each name. The server checks what the
+  task returns against it, and the run fails with the name of the output and of
+  the field that is wrong:
+
+  ```python
+  @task(outputs={"orders": list[Order], "count": int, "archive": bytes, "rejected": Optional[list]})
+  ```
+
+  `list` or `list[Row]` is for rows, where `Row` is a dataclass or a
+  `TypedDict`; `bytes` for a file; and `int`, `str`, `float`, `bool` and the
+  like for one value. A value goes into an argument of another task,
+  which gets it as it is: `check(parts["count"])`. So does a file, as a dict that
+  says where the file is. A step such as a sink takes rows only.
+- The task has to return every output. It may leave out one whose type is
+  `Optional[...]`, or return `None` for it, and what follows gets no rows, or
+  `None` for a value.
+- A mapped task, and a task in a `group`, has one result.
+- It needs a server that advertises the `task-ports-v1` execution feature. A
+  deploy to an older one is refused.
+
+A task with named outputs, or with several inputs, is deployed as a `task` node
+rather than a `code` node: a bundle that runs in a process of its own.
+`@task(node="task")` does that for a task with one input and one output too, and
+needs only `task-runtime-v1` and `task-bundle-v2`. The rows are the same either
+way. What a `code` node has and a `task` node does not are the names that the
+server gives to a script, such as `emit`.
+
 #### Module context — constants, helpers, and imports
 
 By default (`package="auto"`), a task's deployed source isn't just its

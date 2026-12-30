@@ -229,16 +229,14 @@ class TestRequiredFeatures:
             preflight_server_compatibility([p], "http://s")
 
     def test_ported_edge_requires_task_ports_v1(self):
-        # No released server advertises task-ports-v1, so this refuses
-        # every port-carrying deploy on purpose: a server that ignores
-        # from_port/to_port routes the edge as if unported, producing a
-        # wrong pipeline rather than a refused one.
+        # A server that ignores from_port/to_port routes the edge as if
+        # unported: a wrong pipeline rather than a refused one.
         features = required_execution_features(_ported_edge_pipeline().to_json())
         assert "task-ports-v1" in features
 
     def test_unported_edges_stay_ungated(self):
         # The gate keys on a port actually being named -- an ordinary
-        # pipeline must not suddenly require a feature no server has.
+        # pipeline must not suddenly require a newer server.
         assert "task-ports-v1" not in required_execution_features(
             _conditional_pipeline().to_json()
         )

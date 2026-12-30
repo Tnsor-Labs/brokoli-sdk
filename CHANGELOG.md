@@ -14,6 +14,19 @@ those are called out explicitly.
   for it, or `"skip"` the new run. A deploy to a server that does not know the
   setting is refused, because the runs would overlap there. `brokoli propose`
   writes a change of it into the pipeline file.
+- **A task can have several outputs and several inputs.** `@task(outputs=["orders", "refunds"])`
+  returns a dict with a value for each, and `parts["refunds"]` connects one of them. `outputs` may
+  also give a type for each name: rows, a file, or one value. `report(paid=..., returned=...)`
+  gives each input to the argument of that name. Needs a server that advertises `task-ports-v1`;
+  a deploy to an older one is refused.
+- **`@task(node="task")`** deploys a task as a `task` node, which runs in a process of its own and
+  whose interface the server checks, on servers that advertise `task-bundle-v2`. Tasks that use
+  none of this compile as before.
+
+### Fixed
+
+- **`BackendProcess` no longer stops the backend it tests.** Nobody read what the backend printed, so
+  one that printed more than a pipe holds stood still, and the tests with it.
 
 ## 0.15.0 - 2026-12-29
 

@@ -116,14 +116,19 @@ def _needs_conversion(declared: Mapping[str, Any]) -> bool:
     return kind in _CONVERTED_KINDS
 
 
-def typed_arguments_source(parameters: Mapping[str, Mapping[str, Any]]) -> str:
-    """The lines of a task's script that turn the supplied parameters into
-    Python values, or "" when each is already one."""
-    types = {
+def converted_types(parameters: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The types of the parameters whose Python value is not what JSON has."""
+    return {
         name: declaration["type"]
         for name, declaration in parameters.items()
         if _needs_conversion(declaration["type"])
     }
+
+
+def typed_arguments_source(parameters: Mapping[str, Mapping[str, Any]]) -> str:
+    """The lines of a task's script that turn the supplied parameters into
+    Python values, or "" when each is already one."""
+    types = converted_types(parameters)
     if not types:
         return ""
     return (

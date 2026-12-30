@@ -162,9 +162,9 @@ def _register_node(
 
     for inp in inputs:
         if isinstance(inp, NodeRef):
-            pipeline._add_edge(inp.node_id, node_id)
+            pipeline._add_edge(inp, node_id)
     for ref in map_refs:
-        pipeline._add_edge(ref.node_id, node_id)
+        pipeline._add_edge(ref, node_id)
 
     return ref_cls(node_id, pipeline)
 
