@@ -55,6 +55,8 @@ RUNTIME_EXISTENCE_FEATURES = frozenset(
         "pipeline-generators",
         # A server without it does not know the node type.
         "call",
+        # A server without it would let the runs overlap.
+        "run-overlap",
     }
 )
 
@@ -424,6 +426,8 @@ def required_execution_features(payload: dict[str, Any]) -> set[str]:
     # data_intervals, and older strict decoders reject the field outright.
     if payload.get("catchup"):
         required.add("data_intervals")
+    if payload.get("overlap"):
+        required.add("run-overlap")
     # ADR-032 rollout step 3: a pipeline-level "parameters" declaration
     # needs the same gate as a node's own "interface" field above.
     if payload.get("parameters"):

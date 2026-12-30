@@ -64,6 +64,21 @@ class TestCatchUpIsRealNow:
             Pipeline("p", catch_up=True)
 
 
+class TestOverlap:
+    @pytest.mark.parametrize("overlap", ["wait", "skip"])
+    def test_is_in_the_ir(self, overlap):
+        assert Pipeline("p", overlap=overlap).to_json()["overlap"] == overlap
+
+    def test_the_default_is_left_out(self):
+        assert "overlap" not in Pipeline("p").to_json()
+        assert "overlap" not in Pipeline("p", overlap="allow").to_json()
+
+    @pytest.mark.parametrize("overlap", ["sometimes", "", None])
+    def test_another_value_is_refused(self, overlap):
+        with pytest.raises(PipelineError, match="one of allow, wait, skip"):
+            Pipeline("p", overlap=overlap)
+
+
 class TestRealHooks:
     def _pipeline(self, **kwargs):
         with Pipeline("hooked", **kwargs) as p:

@@ -12,7 +12,7 @@ import inspect
 import json
 import re
 import textwrap
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal, Optional
 
 from brokoli.dependencies import Dependency, compile_dependencies
 from brokoli.exceptions import PipelineError
@@ -2029,6 +2029,9 @@ def _coerce_hook(name: str, value: Any) -> "dict[str, Any] | None":
     )
 
 
+# What a new run does while another one of the pipeline has not ended.
+_OVERLAPS = ("allow", "wait", "skip")
+
 _HOOK_NAMES: tuple[str, ...] = ("on_start", "on_success", "on_failure", "on_node_failure")
 
 
@@ -2113,6 +2116,7 @@ class Pipeline:
         schedule: str = "",
         schedule_timezone: str = "",
         catch_up: bool | None = None,
+        overlap: Literal["allow", "wait", "skip"] = "allow",
         sla: str = "",
         depends_on: "list[str | Pipeline | Dependency] | None" = None,
         tags: list[str] | None = None,
@@ -2151,6 +2155,11 @@ class Pipeline:
                 "missed schedule intervals, and without a schedule there is "
                 "no interval grid to replay."
             )
+        if overlap not in _OVERLAPS:
+            raise PipelineError(
+                f"Pipeline(overlap=...) must be one of {', '.join(_OVERLAPS)}, got {overlap!r}"
+            )
+        self.overlap = overlap
         self.catch_up = bool(catch_up)
         self.name = name
         self.pipeline_id = pipeline_id or self._generate_pipeline_id(name)
@@ -2572,6 +2581,9 @@ class Pipeline:
         # message (see brokoli/compatibility.py).
         if self.catch_up:
             result["catchup"] = True
+        # The default is left out for the same reason.
+        if self.overlap != "allow":
+            result["overlap"] = self.overlap
 
         if self.sla_deadline:
             result["sla_deadline"] = self.sla_deadline

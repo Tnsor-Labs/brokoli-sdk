@@ -7,6 +7,14 @@ those are called out explicitly.
 
 ## Unreleased
 
+### Added
+
+- **`Pipeline(overlap=...)`** says what a new run does while another one of the
+  same pipeline has not ended: start as well (`"allow"`, the default), `"wait"`
+  for it, or `"skip"` the new run. A deploy to a server that does not know the
+  setting is refused, because the runs would overlap there. `brokoli propose`
+  writes a change of it into the pipeline file.
+
 ## 0.15.0 - 2026-12-29
 
 ### Added

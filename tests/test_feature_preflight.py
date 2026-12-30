@@ -319,6 +319,18 @@ class TestFeatureGating:
         )
         preflight_server_compatibility([_catchup_pipeline()], "http://s")
 
+    @pytest.mark.parametrize("features", [["union"], None])
+    def test_overlap_refused_by_a_server_that_would_ignore_it(self, monkeypatch, features):
+        served = {"supported_ir_versions": ["2.0"]}
+        if features is not None:
+            served["supported_execution_features"] = features
+        _serve_capabilities(monkeypatch, served)
+        with pytest.raises(CompatibilityError, match="run-overlap"):
+            preflight_server_compatibility(
+                [Pipeline("p", overlap="wait")], "http://s", allow_legacy_server=True
+            )
+        preflight_server_compatibility([Pipeline("p")], "http://s", allow_legacy_server=True)
+
     def test_legacy_flag_cannot_override_feature_mismatch(self, monkeypatch):
         _serve_capabilities(
             monkeypatch,

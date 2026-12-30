@@ -55,6 +55,8 @@ def normalize_ir(ir: Mapping[str, Any]) -> dict[str, Any]:
         normalized.pop("webhook_url", None)
     if normalized.get("schedule_timezone") in (None, "", "UTC"):
         normalized.pop("schedule_timezone", None)
+    if normalized.get("overlap") in (None, "", "allow"):
+        normalized.pop("overlap", None)
     if "webhook_token" in normalized:
         normalized["webhook_token"] = ""
 
