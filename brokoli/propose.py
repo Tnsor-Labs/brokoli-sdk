@@ -47,7 +47,10 @@ PIPELINE_FILE = "pipeline.py"
 
 # The Pipeline(...) arguments a change may set, by IR field. "name" is also
 # the first positional argument.
-PIPELINE_FIELDS = ("name", "description", "schedule", "schedule_timezone", "tags")
+PIPELINE_FIELDS = ("name", "description", "schedule", "schedule_timezone", "overlap", "tags")
+
+# Those that are taken out of the call when a change empties them.
+_OPTIONAL_FIELDS = ("schedule_timezone", "overlap")
 
 # The function that makes a node of each type, for a node a change adds.
 # Types without one here (condition, union, task, ...) are added by hand.
@@ -412,8 +415,9 @@ def _expected(ir: dict[str, Any], change: Change) -> dict[str, Any]:
     """*ir* with *change* made, as the edited file must compile to."""
     out = copy.deepcopy(ir)
     if change.target == "pipeline":
-        if change.field == "schedule_timezone" and not change.value:
-            out.pop("schedule_timezone", None)
+        # A pipeline leaves the default overlap out, also when it is written.
+        if change.field in _OPTIONAL_FIELDS and change.value in ("", None, "allow"):
+            out.pop(change.field, None)
         else:
             out[change.field] = copy.deepcopy(change.value)
         return out
@@ -442,10 +446,10 @@ def _edit(module: Any, sites: dict[str, Any], change: Change) -> tuple[Optional[
         if call is None:
             return None, "the file has no single Pipeline(...) call"
         positional = 0 if change.field == "name" else None
-        if change.field == "schedule_timezone" and not change.value:
-            updated = _without_argument(call, "schedule_timezone")
+        if change.field in _OPTIONAL_FIELDS and not change.value:
+            updated = _without_argument(call, change.field)
             if updated is None:
-                return None, "schedule_timezone is not set in the file"
+                return None, f"{change.field} is not set in the file"
         else:
             updated = _with_argument(call, change.field, change.value, positional)
         return _replace(module, call, updated), ""

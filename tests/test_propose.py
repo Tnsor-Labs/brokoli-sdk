@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -65,7 +66,9 @@ def root(tmp_path: Path) -> Path:
 
 
 def compiled(root: Path, source: str) -> dict:
-    path = root / FOLDER / "scratch_compiled.py"
+    # A new name each time: Python takes a file of the same name, size and
+    # second for one it has already compiled.
+    path = root / FOLDER / f"scratch_{uuid.uuid4().hex}.py"
     path.write_text(source)
     try:
         ir = load_pipeline_from_file(str(path))[0].to_json()
@@ -116,6 +119,18 @@ def test_pipeline_fields_are_written_and_the_rest_kept(root: Path) -> None:
     (root / FOLDER / "pipeline.py").write_text(p.source)
     again = propose(root, FOLDER, [Change("pipeline", "schedule_timezone", "")])
     assert again.applied and "schedule_timezone" not in again.source
+
+
+def test_overlap_is_written_changed_and_removed(root: Path) -> None:
+    file = root / FOLDER / "pipeline.py"
+    for value, want in (("skip", "skip"), ("allow", None), ("wait", "wait"), ("", None)):
+        p = propose(root, FOLDER, [Change("pipeline", "overlap", value)])
+        assert p.applied and p.skipped == []
+        assert compiled(root, p.source).get("overlap") == want
+        assert ("overlap" in p.source) == bool(value)
+        file.write_text(p.source)
+    p = propose(root, FOLDER, [Change("pipeline", "overlap", "")])
+    assert not p.applied and "overlap is not set in the file" in str(p.skipped)
 
 
 def test_node_values_are_set_added_and_removed(root: Path) -> None:

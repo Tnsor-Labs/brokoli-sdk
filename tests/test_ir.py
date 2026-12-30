@@ -173,3 +173,10 @@ def test_pipeline_normalized_convenience_does_not_mutate_internal_config():
     assert "_schema_hint" not in pipeline._nodes[source.node_id]["config"]
     assert snapshot["nodes"][0]["config"]["_schema_hint"] == "query_result"
     assert "position" not in snapshot["nodes"][0]
+
+
+def test_the_default_overlap_is_no_part_of_the_normalized_ir():
+    ir = {"nodes": [], "edges": []}
+    for overlap in ("allow", "", None):
+        assert normalize_ir({**ir, "overlap": overlap}) == normalize_ir(ir)
+    assert normalize_ir({**ir, "overlap": "wait"})["overlap"] == "wait"
