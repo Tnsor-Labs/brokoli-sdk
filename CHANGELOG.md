@@ -22,6 +22,8 @@ those are called out explicitly.
 - **`@task(node="task")`** deploys a task as a `task` node, which runs in a process of its own and
   whose interface the server checks, on servers that advertise `task-bundle-v2`. Tasks that use
   none of this compile as before.
+- **`call(..., retries=2)`** runs the other pipeline again when its run fails, with `retry_backoff` and
+  `retry_delay` as on the other steps. Needs server 0.37: an older one looks at the failed run again.
 
 ### Fixed
 

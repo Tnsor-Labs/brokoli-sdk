@@ -1504,6 +1504,9 @@ def call(
     pipeline: Any,
     params: Optional[dict[str, Any]] = None,
     node_key: Optional[str] = None,
+    retries: Any = UNSET,
+    retry_backoff: str = "exponential",
+    retry_delay: Any = UNSET,
 ) -> DatasetRef:
     """Run another pipeline as a step, and continue when it has succeeded.
 
@@ -1515,6 +1518,10 @@ def call(
     fails, is cancelled, or has not finished after 24 hours. It returns one row
     with ``child_run_id``, ``pipeline_id`` and ``status``, and not the data
     of the run.
+
+    ``retries`` runs the pipeline again when its run fails, each time as a new
+    run with 24 hours of its own. The retries of a call need server 0.37: an
+    older one looks at the failed run again. ``retry_delay`` is in milliseconds.
 
     A node before it only orders it: ``a >> call(...)`` starts the pipeline when
     ``a`` has succeeded, and passes nothing on. That, and a call without any
@@ -1531,7 +1538,9 @@ def call(
     if isinstance(pipeline, Pipeline):
         pipeline = pipeline.pipeline_id
     # Text, because a server before 0.32 writes a large number as 2.0261014e+07.
-    config = _build_config({"pipeline_id": pipeline}, {"params": text_params(params) or UNSET})
+    optional = {"params": text_params(params) or UNSET}
+    _add_retry_timeout(optional, retries, retry_backoff, retry_delay, UNSET)
+    config = _build_config({"pipeline_id": pipeline}, optional)
     return _register_node("call", name, config, ref_cls=DatasetRef, node_key=node_key)
 
 

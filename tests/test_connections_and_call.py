@@ -107,6 +107,18 @@ def test_the_parameters_of_a_call_are_sent_as_text():
     assert config["params"] == {"day": "20261014", "full": "true", "region": "${var.region}"}
 
 
+def test_a_call_can_be_tried_again():
+    with Pipeline("p", pipeline_id="p") as p:
+        call("Orders", "load-orders", retries=2, retry_backoff="fixed", retry_delay=5000)
+    assert p.to_json()["nodes"][0]["config"] == {
+        "pipeline_id": "load-orders",
+        "max_retries": 2,
+        "retry_backoff": "fixed",
+        "retry_delay": 5000,
+    }
+    assert _errors(p) == []
+
+
 def test_call_needs_a_pipeline():
     with Pipeline("p", pipeline_id="p") as p:
         call("Nothing", "")
