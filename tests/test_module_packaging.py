@@ -22,7 +22,7 @@ import pytest
 import module_packaging_fixtures as fx
 from brokoli import Pipeline, task
 from brokoli.exceptions import PipelineError
-from brokoli.pipeline import TASK_WRAPPER_TEMPLATE, _extract_func_source
+from brokoli.pipeline import _extract_func_source, task_wrapper
 
 
 def _script_of(node_config: dict) -> str:
@@ -41,10 +41,8 @@ class TestNoExternalReferences:
         node = p.to_json()["nodes"][0]
         config = node["config"]
 
-        expected_script = TASK_WRAPPER_TEMPLATE.format(
-            func_source=_extract_func_source(fx.clean_no_refs),
-            func_name="clean_no_refs",
-            typed_arguments="",
+        expected_script = task_wrapper(
+            _extract_func_source(fx.clean_no_refs), "clean_no_refs", typed_arguments="", rows=True
         )
         assert config["script"] == expected_script
         assert "package" not in config

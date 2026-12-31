@@ -25,6 +25,12 @@ those are called out explicitly.
 
 ### Fixed
 
+- **A task that takes no rows runs.** `@task def fetch(): ...` deployed, and failed at its first run with
+  "takes 0 positional arguments but 1 was given". `@task def fetch(day: str = "2026-01-01")` with no input got
+  an empty list as `day`; it is a parameter of the run now. A task that is given an input gets it as before,
+  and the script of every task that ran stays the same.
+- **No warning for `list[dict]`** as the type of a second input. It says as little as `dict` or `list`, which
+  never gave one.
 - **`BackendProcess` no longer stops the backend it tests.** Nobody read what the backend printed, so
   one that printed more than a pipe holds stood still, and the tests with it.
 
