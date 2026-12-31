@@ -6,7 +6,7 @@ from brokoli import source_db, source_api, source_file
 from brokoli import transform, join, quality_check
 from brokoli import sink_db, sink_file, sink_api
 from brokoli import bash, contract_gate, migrate, wait
-from brokoli import dbt, notify
+from brokoli import dbt, notify, plugin
 from brokoli import code as code_node
 from brokoli.mapping import Map
 from brokoli.validation import validate_pipeline
@@ -447,6 +447,17 @@ class TestValidatePipelineLevel:
         vr = validate_pipeline(p)
         assert not vr.valid
         assert sum("disconnected" in str(e) for e in vr.errors) == 2
+        assert not vr.warnings  # it is said once
+
+    def test_steps_that_do_their_work_alone_need_no_edge(self):
+        with Pipeline("test") as p:
+            bash("Vacuum", command="vacuum.sh")
+            dbt("Models", project_dir="/dbt")
+            plugin("Job", "spark_job", kind="action", config={"conn_id": "spark"})
+        assert validate_pipeline(p).errors == []
+        with p:
+            plugin("Rows", "source_hello", stream="greetings")
+        assert [e.node_name for e in validate_pipeline(p).errors if "disconnected" in e.message] == ["Rows"]
 
 
 class TestValidateEdges:
