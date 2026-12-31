@@ -179,7 +179,6 @@ class Client:
             from brokoli import device
 
             self._token = device.load_token(self.server) or device.device_login(self.server)
-        self._static = bool(self._token)
 
     @classmethod
     def from_env(cls, server: str | None = None, **kwargs: Any) -> "Client":

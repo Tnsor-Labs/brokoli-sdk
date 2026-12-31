@@ -325,23 +325,6 @@ def _module_default(rel: str) -> str:
     return ".".join(parts)
 
 
-def _file_candidates(rel: str, root: str) -> list[str]:
-    """Absolute module-file candidates for a dotted import name resolved
-    against the project root: ``a.b`` -> ``root/a/b.py`` or
-    ``root/a/b/__init__.py`` (also namespace packages under PEP 420)."""
-    path = "/".join(rel.split("."))
-    out: list[str] = []
-    for suffix in (".py", "/__init__.py"):
-        cand = os.path.join(root, path + suffix)
-        if os.path.isfile(cand):
-            out.append(cand)
-    # Namespace package dir: a/b/__init__ absent but a/b/mod.py present.
-    dir_cand = os.path.join(root, path)
-    if os.path.isdir(dir_cand):
-        out.append(dir_cand)
-    return out
-
-
 def _resolve_under_root(rel_module: str, root: str) -> str | None:
     """Resolve dotted *rel_module* to a concrete **absolute** importable
     path under *root*, longest (most specific) first. Handles module files,
