@@ -70,6 +70,15 @@ def task(
                 r["domain"] = r["email"].split("@")[1]
             return rows
 
+    A task that takes no rows leaves the argument out. What it does take is a
+    parameter of the run::
+
+        @task
+        def fetch(day: str = "2026-01-01"):
+            return requests.get(f"https://api.example.com/sales/{day}").json()
+
+        fetch() >> sink_db(conn_id="wh", table="sales")
+
     With ``pyarrow.Table`` as the annotation of its first parameter, the
     function receives the rows as one table. A task that computes with whole
     columns is many times faster on one::

@@ -221,6 +221,32 @@ def test_a_task_node_may_be_the_first_step(client, tmp_path):
     assert _rows(out) == [{"a": "1"}]
 
 
+def test_a_plain_task_may_be_the_first_step(client, tmp_path):
+    out = tmp_path / "out.csv"
+    name = f"sdk-plain-first-{os.getpid()}"
+    with Pipeline(name, pipeline_id=name) as p:
+
+        @task
+        def make():
+            return [{"n": 1}, {"n": 2}]
+
+        @task
+        def label(name: str = "default"):
+            return [{"name": name}]
+
+        sink_file("Out", input=make(), path=str(out))
+        sink_file("Label", input=label(), path=str(out) + ".label")
+    try:
+        client.deploy(p)
+    except APIError as error:
+        if "at least one source node" not in str(error):
+            raise
+        pytest.skip("servers up to v0.31 want a source node")
+    _run(client, p, parameters={"name": "given"})
+    assert _rows(out) == [{"n": "1"}, {"n": "2"}]
+    assert _rows(str(out) + ".label") == [{"name": "given"}]
+
+
 def test_a_mapped_task_node_runs_once_for_each_row(client, payments, tmp_path):
     out = tmp_path / "out.csv"
     name = f"sdk-task-map-{os.getpid()}"

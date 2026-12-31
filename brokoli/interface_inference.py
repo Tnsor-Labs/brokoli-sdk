@@ -85,6 +85,10 @@ def _is_typeddict(cls: Any) -> bool:
     return isinstance(cls, type) and hasattr(cls, "__annotations__") and hasattr(cls, "__total__")
 
 
+def _undescribed(annotation: Any) -> bool:
+    return annotation in (dict, list, object) or annotation is Any
+
+
 def portable_type(annotation: Any, context: str) -> Optional[dict]:
     """Map one Python type annotation to a BPTD type descriptor, or
     ``None`` if it cannot be honestly proven (section 8 rule 2)."""
@@ -96,7 +100,7 @@ def portable_type(annotation: Any, context: str) -> Optional[dict]:
     # `rows: list[dict]` shape must stay silent (ADR-032 section 13: the
     # base SDK doesn't turn every small pipeline into schema boilerplate)
     # rather than warn on every ordinary untyped task.
-    if annotation in (dict, list, object) or annotation is Any:
+    if _undescribed(annotation):
         return None
 
     origin = typing.get_origin(annotation)
@@ -128,7 +132,8 @@ def portable_type(annotation: Any, context: str) -> Optional[dict]:
         (item_annotation,) = typing.get_args(annotation) or (inspect.Signature.empty,)
         item_type = portable_type(item_annotation, f"{context} item")
         if item_type is None:
-            _warn_unmappable(context, annotation)
+            if not _undescribed(item_annotation):
+                _warn_unmappable(context, annotation)
             return None
         return {"kind": "array", "items": item_type}
 
@@ -218,6 +223,30 @@ class _AnyOfArrow:
 _ARROW_NAMES = ("pa", "pyarrow")
 
 
+# What a single value can be, and rows cannot.
+_NOT_ROWS = {"array", "map", "record"}
+
+
+def has_rows_argument(func: Any, given: bool) -> bool:
+    """Whether *func* is called with rows, which its first argument gets.
+
+    One without a positional argument is not. With nothing *given* to it, nor is
+    one whose first argument is a single value by its annotation: that is a
+    parameter of the run, as in ``def fetch(day: str = "2026-01-01")``.
+    """
+    first = next(iter(inspect.signature(func).parameters.values()), None)
+    if first is None or first.kind in (first.KEYWORD_ONLY, first.VAR_KEYWORD):
+        return False
+    if given or first.kind != first.POSITIONAL_OR_KEYWORD:
+        return True
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        single = portable_type(
+            resolved_hints(func).get(first.name, inspect.Signature.empty), first.name
+        )
+    return single is None or single["kind"] in _NOT_ROWS
+
+
 def takes_table(func: Callable, argument: Optional[str] = None) -> bool:
     """Whether *func* asks for its rows as one table, with ``pyarrow.Table`` as
     the annotation of its first parameter, or of *argument*.
@@ -281,7 +310,7 @@ def infer_task_interface(
     treated the same as no annotation, not an error.
 
     *inputs* names the arguments that get rows; the others may be parameters.
-    Without it that is the first one.
+    Without it that is the first one, and if it is empty there is none.
     """
     hints = resolved_hints(func)
     sig = inspect.signature(func)
@@ -292,7 +321,7 @@ def infer_task_interface(
     ]
 
     input_port = None
-    if params:
+    if params and (inputs is None or inputs):
         rows_annotation = hints.get(params[0].name, inspect.Signature.empty)
         input_port = dataset_port(rows_annotation, f"{func.__qualname__}({params[0].name})")
 

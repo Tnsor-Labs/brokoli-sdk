@@ -29,7 +29,7 @@ from brokoli import tasknode
 from brokoli.dependencies import Dependency, compile_dependencies
 from brokoli.exceptions import PipelineError
 from brokoli.interface_check import check_hints
-from brokoli.interface_inference import UNKNOWN_INTERFACE
+from brokoli.interface_inference import UNKNOWN_INTERFACE, has_rows_argument
 from brokoli.mapping import Map, prepare_map
 from brokoli.resources import ResourceRef
 from brokoli.result import TaskResult
@@ -127,6 +127,18 @@ NODE_TYPES = frozenset(NODE_TYPE_CAPABILITIES) | {
 DEFAULT_CAPABILITIES: tuple[str, ...] = ("compute",)
 
 
+def task_wrapper(func_source: str, func_name: str, typed_arguments: str, rows: bool) -> str:
+    """The script that calls a task's function, with its rows if it takes any,
+    and gives back what it returns."""
+    return TASK_WRAPPER_TEMPLATE.format(
+        func_source=func_source,
+        func_name=func_name,
+        typed_arguments=typed_arguments,
+        first_name=1 if rows else 0,
+        rows="rows, " if rows else "",
+    )
+
+
 def text_params(params: "dict[str, Any] | None") -> dict[str, str]:
     """``params`` as the text that ``${param.name}`` reads."""
     return {
@@ -183,9 +195,9 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
         and (hasattr(rows, "__arrow_c_stream__") or not type(_t).__module__.startswith("pandas"))
     )
     _bk_supplied = globals().get("parameters") or {{}}
-    {typed_arguments}_bk_names = list(_bk_inspect.signature({func_name}).parameters)[1:]
+    {typed_arguments}_bk_names = list(_bk_inspect.signature({func_name}).parameters)[{first_name}:]
     _task_result = {func_name}(
-        rows, **{{_k: _bk_supplied[_k] for _k in _bk_names if _k in _bk_supplied}}
+        {rows}**{{_k: _bk_supplied[_k] for _k in _bk_names if _k in _bk_supplied}}
     )
     if hasattr(_task_result, 'to_rows'):
         # TaskResult object
@@ -1505,7 +1517,7 @@ class _TaskWrapper:
             self._inferred[key] = infer_task_interface(self._func, key)
         return copy.deepcopy(self._inferred[key])
 
-    def _resolve_interface_and_parameters(self) -> Optional[dict[str, Any]]:
+    def _resolve_interface_and_parameters(self, rows: bool = True) -> Optional[dict[str, Any]]:
         """Resolve this task's node interface (explicit override or
         inferred) and merge any inferred keyword parameters into the
         owning pipeline. Runs once per registered node -- called from
@@ -1513,7 +1525,7 @@ class _TaskWrapper:
         wrapper (re-called with different inputs) each get their own
         inference pass, matching how config/script are already rebuilt
         per call."""
-        inferred = self._inferred_interface()
+        inferred = self._inferred_interface(None if rows else ())
         for param_name, declaration in inferred.parameters.items():
             self._pipeline._merge_parameter(param_name, declaration)
         if self._interface_override is None:
@@ -1521,7 +1533,7 @@ class _TaskWrapper:
         # What it does not say is what the function says, or that it is unknown.
         interface = {**(inferred.node_interface or UNKNOWN_INTERFACE), **self._interface_override}
         # A code node has one input and one output, whatever their names are.
-        first = next(iter(inspect.signature(self._func).parameters), None)
+        first = next(iter(inspect.signature(self._func).parameters)) if rows else None
         inputs, outputs = list(interface["inputs"]), list(interface["outputs"])
         check_hints(
             self._name,
@@ -1532,8 +1544,8 @@ class _TaskWrapper:
         )
         return interface
 
-    def _build_config(self) -> dict[str, Any]:
-        """The code node's config for this task.
+    def _build_config(self, rows: bool = True) -> dict[str, Any]:
+        """The code node's config for this task, whose function gets *rows* or not.
 
         A ``package="bundle"`` task (ADR-031) carries a ``task_bundle``
         reference and attaches the archive to the pipeline for upload; every
@@ -1553,7 +1565,7 @@ class _TaskWrapper:
                     "give it: only the standard library can be imported in a task bundle. Use "
                     'another package mode, such as package="module", or take rows.'
                 )
-            bundle = taskbundle.package_task_project(self._func, self._name)
+            bundle = taskbundle.package_task_project(self._func, self._name, rows=rows)
             self._pipeline._attach_bundle(bundle)
             return {
                 "language": "python",
@@ -1564,10 +1576,9 @@ class _TaskWrapper:
                 **self._config,
             }
         func_source, package_meta = _package_task_source(self._func, self._package)
-        call_script = TASK_WRAPPER_TEMPLATE.format(
-            func_source=func_source,
-            func_name=self._func.__name__,
-            typed_arguments=typed_arguments_source(self._inferred_interface().parameters),
+        parameters = self._inferred_interface(None if rows else ()).parameters
+        call_script = task_wrapper(
+            func_source, self._func.__name__, typed_arguments_source(parameters), rows
         )
         config: dict[str, Any] = {
             "language": "python",
@@ -1742,12 +1753,13 @@ class _TaskWrapper:
                 self._auto_ref = ref
             return ref
 
-        config = self._build_config()
+        rows = has_rows_argument(self._func, given=bool(inputs) or map is not None)
+        config = self._build_config(rows)
         map_refs = prepare_map(self._pipeline, config, map)
         node_id = self._pipeline._allocate_node_id(
             self._name, self._node_key if node_key is None else node_key
         )
-        interface = self._resolve_interface_and_parameters()
+        interface = self._resolve_interface_and_parameters(rows)
         self._pipeline._add_node(node_id, "code", self._name, config, interface=interface)
 
         for inp in inputs:
@@ -1860,7 +1872,7 @@ class _TaskWrapper:
             on_item_failure=on_item_failure,
         )
 
-        config = self._build_config()
+        config = self._build_config(has_rows_argument(self._func, given=True))
         map_refs = prepare_map(self._pipeline, config, spec)
 
         node_id = self._pipeline._allocate_node_id(

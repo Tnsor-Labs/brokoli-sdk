@@ -515,18 +515,14 @@ def _ensure_package_chain(files: dict[str, str], root: str, rel: str) -> None:
             _add_module_file(files, root, pkg_init)
 
 
-def _entry_source(import_line: str, func_name: str, typed_arguments: str) -> str:
+def _entry_source(import_line: str, func_name: str, typed_arguments: str, rows: bool) -> str:
     """The generated entry module: import the author's function, then run
     it under the exact wrapper contract (rows in, ``output_data`` out) a
     bare code node's script obeys -- the same template, with the import
     substituted for an inline function source."""
-    from brokoli.pipeline import TASK_WRAPPER_TEMPLATE
+    from brokoli.pipeline import task_wrapper
 
-    return TASK_WRAPPER_TEMPLATE.format(
-        func_source=f"from {import_line} import {func_name}",
-        func_name=func_name,
-        typed_arguments=typed_arguments,
-    )
+    return task_wrapper(f"from {import_line} import {func_name}", func_name, typed_arguments, rows)
 
 
 # ---------------------------------------------------------------------------
@@ -589,15 +585,17 @@ def package_task_project(
     task_name: str,
     *,
     project_root: str | None = None,
+    rows: bool = True,
 ) -> TaskBundle:
     """Package *func*'s project (see :func:`project_files`) as a task bundle
-    (ADR-031 Python). Returns a deterministic :class:`TaskBundle`."""
+    (ADR-031 Python), called with its *rows* or without. Returns a deterministic
+    :class:`TaskBundle`."""
     files, dotted = project_files(func, project_root)
     with warnings.catch_warnings():
         # The task's own inference warns about a type it cannot map.
         warnings.simplefilter("ignore")
-        parameters = infer_task_interface(func).parameters
-    files[ENTRY] = _entry_source(dotted, func.__name__, typed_arguments_source(parameters))
+        parameters = infer_task_interface(func, None if rows else ()).parameters
+    files[ENTRY] = _entry_source(dotted, func.__name__, typed_arguments_source(parameters), rows)
 
     manifest = {
         "format": FORMAT,

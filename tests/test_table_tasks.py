@@ -15,7 +15,7 @@ import pytest
 from brokoli import Map, Pipeline, source_db, task
 from brokoli.compatibility import required_execution_features
 from brokoli.exceptions import PipelineError
-from brokoli.pipeline import TASK_WRAPPER_TEMPLATE
+from brokoli.pipeline import task_wrapper
 
 
 class Table:
@@ -168,8 +168,8 @@ class TestWhichTasksTakeATable:
 
 def run_script(returned, rows, server_has_tables):
     """Run the deployed script of a task that returns *returned*."""
-    script = TASK_WRAPPER_TEMPLATE.format(
-        func_source="def run(rows):\n    return _returned()", func_name="run", typed_arguments=""
+    script = task_wrapper(
+        "def run(rows):\n    return _returned()", "run", typed_arguments="", rows=True
     )
     scope = {"rows": rows, "columns": ["a"], "_returned": lambda: returned}
     if server_has_tables:
