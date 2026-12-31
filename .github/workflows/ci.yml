@@ -87,17 +87,25 @@ jobs:
           exit $fail
 
   # Gate: exercise the SDK against the pinned real backend, not a Python
-  # approximation. The backend is built from the core repository at the
-  # release below so compatibility changes are intentional and reviewable.
+  # approximation. The backends are built from the core repository at the
+  # versions below so compatibility changes are intentional and reviewable:
+  # an older release, and a commit that has every feature. The tests of a
+  # feature that a server does not have are skipped there.
   backend-contract:
-    name: Backend contract
+    name: Backend contract (${{ matrix.core.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        core:
+          - { name: v0.31.0, ref: v0.31.0 }
+          - { name: next, ref: 99770bd8986d3393dd8c4b4879c45c941bc5c13c }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: Tnsor-Labs/brokoli
-          ref: v0.31.0
+          ref: ${{ matrix.core.ref }}
           path: brokoli-core
       - uses: actions/setup-go@v5
         with:
@@ -114,7 +122,7 @@ jobs:
           BROKOLI_BACKEND_COMMAND: ${{ runner.temp }}/brokoli serve --port 8080 --db ${{ runner.temp }}/brokoli-contract.db --api-key sdk-contract-test-key
           BROKOLI_BACKEND_URL: http://127.0.0.1:8080
           BROKOLI_TOKEN: sdk-contract-test-key
-        run: python -m pytest -q tests/integration
+        run: python -m pytest -q -rs tests/integration
 
   # Gate: formatting, lint, and type checking are part of the SDK quality
   # contract. Keep this job on the same clean source and installed
