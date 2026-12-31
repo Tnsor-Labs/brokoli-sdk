@@ -263,18 +263,6 @@ TASK_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
 """)
 
 
-CONDITION_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
-    {func_source}
-
-    # Auto-generated: evaluate condition function
-    _cond_result = {func_name}(rows)
-    if _cond_result:
-        output_data = {{"columns": columns, "rows": rows}}
-    else:
-        output_data = {{"columns": columns, "rows": []}}
-""")
-
-
 SOURCE_WRAPPER_TEMPLATE: str = textwrap.dedent("""\
     {func_source}
 
@@ -1914,31 +1902,6 @@ class _ConditionWrapper:
             "contract. Use condition_node(..., expression=...) with "
             ".when() and .otherwise() instead."
         )
-
-
-class _BranchRef(NodeRef):
-    """A :class:`NodeRef` that tracks which branch (true/false) it represents."""
-
-    def __init__(self, cond_id: str, branch: str, pipeline: "Pipeline") -> None:
-        super().__init__(cond_id, pipeline)
-        self._branch = branch
-
-    def __repr__(self) -> str:
-        return f"_BranchRef({self.node_id!r}, branch={self._branch!r})"
-
-    def __rshift__(self, other: Any) -> NodeRef | _MultiRef:
-        if isinstance(other, list):
-            with self.pipeline._transaction(other):
-                refs = [self._resolve(item) for item in other]
-                for ref in refs:
-                    self.pipeline._add_edge(self, ref.node_id)
-                    self.pipeline._branches[self.node_id][self._branch].append(ref.node_id)
-            return _MultiRef(refs, self.pipeline)
-
-        ref = self._resolve(other)
-        self.pipeline._add_edge(self, ref.node_id)
-        self.pipeline._branches[self.node_id][self._branch].append(ref.node_id)
-        return ref
 
 
 class _SourceWrapper:
