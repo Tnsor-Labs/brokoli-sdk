@@ -7,6 +7,8 @@ those are called out explicitly.
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-31
+
 ### Added
 
 - **`Pipeline(overlap=...)`** says what a new run does while another one of the
@@ -17,13 +19,13 @@ those are called out explicitly.
 - **A task can have several outputs and several inputs.** `@task(outputs=["orders", "refunds"])`
   returns a dict with a value for each, and `parts["refunds"]` connects one of them. `outputs` may
   also give a type for each name: rows, a file, or one value. `report(paid=..., returned=...)`
-  gives each input to the argument of that name. Needs a server that advertises `task-ports-v1`;
+  gives each input to the argument of that name. Needs server 0.37.0;
   a deploy to an older one is refused.
 - **`@task(node="task")`** deploys a task as a `task` node, which runs in a process of its own and
   whose interface the server checks, on servers that advertise `task-bundle-v2`. Tasks that use
   none of this compile as before.
 - **`call(..., retries=2)`** runs the other pipeline again when its run fails, with `retry_backoff` and
-  `retry_delay` as on the other steps. Needs server 0.37: an older one looks at the failed run again.
+  `retry_delay` as on the other steps. Needs server 0.37.0: an older one looks at the failed run again.
 
 ### Fixed
 
@@ -40,7 +42,7 @@ those are called out explicitly.
 
 - **Steps that stand alone.** A `bash()` or `dbt()` step and a plugin step of the
   kind `action` need no edge when a pipeline has other steps, so two jobs that
-  have nothing to do with each other can share a schedule. Needs server 0.37; an
+  have nothing to do with each other can share a schedule. Needs server 0.37.0; an
   older one refuses the deploy. A step that does need an edge is reported once,
   as an error, and no longer a second time as a warning.
 - **`interface=` has to fit the type hints.** An interface written by hand replaces what the hints say.
