@@ -116,7 +116,8 @@ jobs:
       - name: Build pinned backend
         working-directory: brokoli-core
         run: go build -o "$RUNNER_TEMP/brokoli" .
-      - run: python -m pip install -e ".[dev]"
+      # The tests of tasks on tables are skipped without these.
+      - run: python -m pip install -e ".[dev]" pyarrow pandas polars
       - name: Run contract tests against pinned backend
         env:
           BROKOLI_BACKEND_COMMAND: ${{ runner.temp }}/brokoli serve --port 8080 --db ${{ runner.temp }}/brokoli-contract.db --api-key sdk-contract-test-key

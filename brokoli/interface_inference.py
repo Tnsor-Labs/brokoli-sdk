@@ -20,6 +20,7 @@ the core engine yet.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import datetime
 import decimal
@@ -47,6 +48,13 @@ class InferredInterface(typing.NamedTuple):
 
 
 INTERFACE_CONTRACT = "brokoli.task-interface/v1"
+
+# Rows in and rows out, and nothing known about them (ADR-032 section 6).
+UNKNOWN_INTERFACE: dict[str, Any] = {
+    "contract": INTERFACE_CONTRACT,
+    "inputs": {"input": {"value": {"kind": "dataset", "row": {"kind": "unknown"}}}},
+    "outputs": {"result": {"value": {"kind": "dataset", "row": {"kind": "unknown"}}}},
+}
 
 SCALAR_KINDS = {
     int: "int64",
@@ -294,19 +302,11 @@ def infer_task_interface(
 
     node_interface = None
     if input_port is not None or output_port is not None:
-        node_interface = {
-            "contract": INTERFACE_CONTRACT,
-            "inputs": {
-                "input": {
-                    "value": input_port or {"kind": "dataset", "row": {"kind": "unknown"}},
-                }
-            },
-            "outputs": {
-                "result": {
-                    "value": output_port or {"kind": "dataset", "row": {"kind": "unknown"}},
-                }
-            },
-        }
+        node_interface = copy.deepcopy(UNKNOWN_INTERFACE)
+        if input_port is not None:
+            node_interface["inputs"]["input"]["value"] = input_port
+        if output_port is not None:
+            node_interface["outputs"]["result"]["value"] = output_port
 
     parameters: dict = {}
     if inputs is None:

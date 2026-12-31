@@ -28,6 +28,8 @@ from typing import (
 from brokoli import tasknode
 from brokoli.dependencies import Dependency, compile_dependencies
 from brokoli.exceptions import PipelineError
+from brokoli.interface_check import check_hints
+from brokoli.interface_inference import UNKNOWN_INTERFACE
 from brokoli.mapping import Map, prepare_map
 from brokoli.resources import ResourceRef
 from brokoli.result import TaskResult
@@ -1466,6 +1468,8 @@ class _TaskWrapper:
             raise PipelineError(
                 f"@task {name!r}: outputs is part of interface, so give one of them"
             )
+        if interface is not None and not isinstance(interface, Mapping):
+            raise PipelineError(f"@task {name!r}: interface must be a dict, got {interface!r}")
         self._func = func
         self._name = name
         self._pipeline = pipeline
@@ -1512,9 +1516,21 @@ class _TaskWrapper:
         inferred = self._inferred_interface()
         for param_name, declaration in inferred.parameters.items():
             self._pipeline._merge_parameter(param_name, declaration)
-        if self._interface_override is not None:
-            return self._interface_override
-        return inferred.node_interface
+        if self._interface_override is None:
+            return inferred.node_interface
+        # What it does not say is what the function says, or that it is unknown.
+        interface = {**(inferred.node_interface or UNKNOWN_INTERFACE), **self._interface_override}
+        # A code node has one input and one output, whatever their names are.
+        first = next(iter(inspect.signature(self._func).parameters), None)
+        inputs, outputs = list(interface["inputs"]), list(interface["outputs"])
+        check_hints(
+            self._name,
+            self._func,
+            interface,
+            {first: inputs[0]} if first and len(inputs) == 1 else {},
+            outputs[0] if len(outputs) == 1 else None,
+        )
+        return interface
 
     def _build_config(self) -> dict[str, Any]:
         """The code node's config for this task.
@@ -1628,13 +1644,19 @@ class _TaskWrapper:
         )
         if map is not None and len(ports) != 1:
             raise PipelineError(f"Task {self._name!r} is mapped, so it has one input: the item.")
-        if self._interface_override is not None:
-            interface = self._interface_override
-            if ports and not set(ports.values()) <= set(interface["inputs"]):
-                ports = {n: n for n in ports}
-        else:
+        given = self._interface_override or {}
+        if ports and not set(ports.values()) <= set(given.get("inputs", ports.values())):
+            ports = {n: n for n in ports}
+        interface = dict(given)
+        if not interface.keys() >= UNKNOWN_INTERFACE.keys():
             values = {n: v for n, ref in bound.items() if (v := self._pipeline._value_of(ref))}
-            interface = tasknode.task_interface(self._func, ports, self._outputs, values)
+            interface = {
+                **tasknode.task_interface(self._func, ports, self._outputs, values),
+                **given,
+            }
+        if given:
+            result = tasknode.RESULT if list(interface["outputs"]) == [tasknode.RESULT] else None
+            check_hints(self._name, self._func, interface, ports, result)
         outputs = list(interface["outputs"])
         if outputs != [tasknode.RESULT] and (map is not None or self._pipeline._group_stack):
             where = "mapped" if map is not None else "inside a group"
