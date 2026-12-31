@@ -35,6 +35,10 @@ those are called out explicitly.
   have nothing to do with each other can share a schedule. Needs server 0.37; an
   older one refuses the deploy. A step that does need an edge is reported once,
   as an error, and no longer a second time as a warning.
+- **`interface=` has to fit the type hints.** An interface written by hand replaces what the hints say.
+  When both describe the same rows and disagree, such as `id` as text next to `id: int`, the task is
+  refused with the field that differs. An interface may leave out `contract`, `inputs` or `outputs`,
+  which then come from the function.
 
 ## 0.15.0 - 2026-12-29
 
