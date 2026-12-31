@@ -935,6 +935,10 @@ def _part_text(names: list[str]) -> str:
     return names[0] if len(names) == 1 else "[" + ", ".join(names) + "]"
 
 
+# A named output or input is an argument of the call, not an `a >> b`.
+_NAMED_PORT = "the connection names an output or an input of a task; {} it in pipeline.py"
+
+
 def _add_edge(module: Any, sites: dict[str, Any], change: Change) -> tuple[Optional[Any], str]:
     edge = change.value if isinstance(change.value, dict) else {}
     if edge.get("condition") is not None:
@@ -942,6 +946,8 @@ def _add_edge(module: Any, sites: dict[str, Any], change: Change) -> tuple[Optio
             None,
             "connecting a branch of an If / Else node is not supported yet; connect it in pipeline.py",
         )
+    if edge.get("from_port") or edge.get("to_port"):
+        return None, _NAMED_PORT.format("connect")
     source, target = edge.get("from"), edge.get("to")
     locator = _Locator(module)
     module = locator.wrapper.module
@@ -978,6 +984,8 @@ def _add_edge(module: Any, sites: dict[str, Any], change: Change) -> tuple[Optio
 def _remove_edge(module: Any, sites: dict[str, Any], change: Change) -> tuple[Optional[Any], str]:
     cst = _libcst()
     edge = change.value if isinstance(change.value, dict) else {}
+    if edge.get("from_port") or edge.get("to_port"):
+        return None, _NAMED_PORT.format("remove")
     source, target = edge.get("from"), edge.get("to")
     locator = _Locator(module)
     module = locator.wrapper.module

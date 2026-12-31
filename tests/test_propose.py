@@ -448,6 +448,7 @@ def test_a_node_added_the_sdk_cannot_make_as_asked_is_skipped(root: Path) -> Non
         Change("node", "node", SINK, node_id="clean_1"),
         Change("edge", "edge", {"from": "clean_1", "to": "nowhere"}),
         Change("edge", "edge", {"from": "orders_x", "to": "clean_1", "condition": True}),
+        Change("edge", "edge", {"from": "orders_x", "to": "clean_1", "from_port": "paid"}),
     ]
     p = propose(root, FOLDER, changes)
     assert p.applied == [] and p.source == ORDERS
@@ -459,6 +460,7 @@ def test_a_node_added_the_sdk_cannot_make_as_asked_is_skipped(root: Path) -> Non
     assert "already in the pipeline" in reasons[4]
     assert "'nowhere' is not made by a statement of its own" in reasons[5]
     assert "If / Else" in reasons[6]
+    assert "names an output or an input" in reasons[7]
 
 
 def test_connections_and_nodes_are_removed(root: Path) -> None:
@@ -489,6 +491,12 @@ def test_what_cannot_be_removed_safely_is_skipped(root: Path) -> None:
         Change("node", "node", None, node_id="no_such_node", remove=True),
         # Made somewhere else than a >> of names.
         Change("edge", "edge", {"from": "clean_1", "to": "ready_1"}, remove=True),
+        Change(
+            "edge",
+            "edge",
+            {"from": "fetch_orders_1", "to": "clean_1", "to_port": "paid"},
+            remove=True,
+        ),
     ]
     p = propose(root, FOLDER, changes)
     assert p.applied == [] and p.source == ORDERS
@@ -498,6 +506,7 @@ def test_what_cannot_be_removed_safely_is_skipped(root: Path) -> None:
     assert "not made by a statement of its own" in reasons[2]
     assert "not in the pipeline" in reasons[3]
     assert "remove it in pipeline.py" in reasons[4]
+    assert "names an output or an input" in reasons[5]
 
 
 FANOUT = """from brokoli import Pipeline, sink_file, source_api, transform

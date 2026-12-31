@@ -12,8 +12,20 @@ import inspect
 import json
 import re
 import textwrap
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, Literal, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterable,
+    Iterator,
+    Literal,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+)
 
+from brokoli import tasknode
 from brokoli.dependencies import Dependency, compile_dependencies
 from brokoli.exceptions import PipelineError
 from brokoli.mapping import Map, prepare_map
@@ -933,6 +945,24 @@ def _package_task_source(func: Callable, mode: str) -> tuple[str, Optional[dict[
 # ---------------------------------------------------------------------------
 
 
+class _Edge(NamedTuple):
+    from_id: str
+    to_id: str
+    condition: Optional[bool] = None
+    from_port: str = ""  # "" for the one result of a node
+    to_port: str = ""  # "" for its one input
+
+    def to_json(self) -> dict[str, Any]:
+        edge: dict[str, Any] = {"from": self.from_id, "to": self.to_id}
+        if self.condition is not None:
+            edge["condition"] = self.condition
+        if self.from_port:
+            edge["from_port"] = self.from_port
+        if self.to_port:
+            edge["to_port"] = self.to_port
+        return edge
+
+
 class NodeRef:
     """An authoring-time reference to a node in the pipeline DAG.
 
@@ -957,6 +987,9 @@ class NodeRef:
     Supports ``>>`` for chaining.
     """
 
+    # The output that this is a reference to, or "" for the one result of a node.
+    port = ""
+
     def __init__(self, node_id: str, pipeline: "Pipeline") -> None:
         self.node_id = node_id
         self.pipeline = pipeline
@@ -970,11 +1003,11 @@ class NodeRef:
             with self.pipeline._transaction(other):
                 refs = [self._resolve(item) for item in other]
                 for ref in refs:
-                    self.pipeline._add_edge(self.node_id, ref.node_id)
+                    self.pipeline._add_edge(self, ref.node_id)
             return _MultiRef(refs, self.pipeline)
 
         ref = self._resolve(other)
-        self.pipeline._add_edge(self.node_id, ref.node_id)
+        self.pipeline._add_edge(self, ref.node_id)
         return ref
 
     def __or__(self, other: Any) -> "_MultiRef":
@@ -1012,6 +1045,45 @@ class NodeRef:
         raise TypeError(f"Cannot connect to {type(item).__name__}")
 
 
+class OutputRef(NodeRef):
+    """One output of a task that names its outputs."""
+
+    def __init__(self, node_id: str, pipeline: "Pipeline", port: str) -> None:
+        super().__init__(node_id, pipeline)
+        self.port = port
+
+    def __repr__(self) -> str:
+        return f"OutputRef({self.node_id!r}, {self.port!r})"
+
+
+class OutputsRef(NodeRef):
+    """The outputs of a ``@task(outputs=...)``, by name or in the order of
+    their declaration::
+
+        parts = split(orders)
+        parts["refunds"] >> sink_db(...)
+
+        paid, refunds = split(orders)
+    """
+
+    def __init__(self, node_id: str, pipeline: "Pipeline", ports: Sequence[str]) -> None:
+        super().__init__(node_id, pipeline)
+        self.ports = tuple(ports)
+
+    def __repr__(self) -> str:
+        return f"OutputsRef({self.node_id!r}, {self.ports!r})"
+
+    def __getitem__(self, port: str) -> OutputRef:
+        if port not in self.ports:
+            raise PipelineError(
+                f"Node {self.node_id!r} has no output {port!r}, it has {', '.join(self.ports)}."
+            )
+        return OutputRef(self.node_id, self.pipeline, port)
+
+    def __iter__(self) -> Iterator[OutputRef]:
+        return (self[port] for port in self.ports)
+
+
 class ConditionRef(NodeRef):
     """Reference to a condition node with explicit true/false routing."""
 
@@ -1034,7 +1106,9 @@ class ConditionRef(NodeRef):
         if not isinstance(expression, str) or not expression.strip():
             raise PipelineError(f"Condition node {self.node_id!r} requires a non-empty expression.")
 
-        ancestors = [from_id for from_id, to_id, _ in self.pipeline._edges if to_id == self.node_id]
+        ancestors = [
+            from_id for from_id, to_id, *_ in self.pipeline._edges if to_id == self.node_id
+        ]
         visited: set[str] = set()
         while ancestors:
             node_id = ancestors.pop()
@@ -1047,7 +1121,7 @@ class ConditionRef(NodeRef):
                     f"node {self.node_id!r} is downstream of {node_id!r}."
                 )
             ancestors.extend(
-                from_id for from_id, to_id, _ in self.pipeline._edges if to_id == node_id
+                from_id for from_id, to_id, *_ in self.pipeline._edges if to_id == node_id
             )
 
         items = other if isinstance(other, list) else [other]
@@ -1078,7 +1152,7 @@ class ConditionRef(NodeRef):
                 fed_from = sorted(
                     {
                         from_id
-                        for from_id, to_id, _ in self.pipeline._edges
+                        for from_id, to_id, *_ in self.pipeline._edges
                         if to_id == ref.node_id and from_id != self.node_id
                     }
                 )
@@ -1093,7 +1167,7 @@ class ConditionRef(NodeRef):
                         "chain from it instead: shaped = transform(...); "
                         "gate.when(shaped); shaped >> sink(...)."
                     )
-                for existing_from, existing_to, existing_condition in self.pipeline._edges:
+                for existing_from, existing_to, existing_condition, *_ in self.pipeline._edges:
                     if existing_from == self.node_id and existing_to == ref.node_id:
                         if existing_condition != selected:
                             raise PipelineError(
@@ -1101,7 +1175,7 @@ class ConditionRef(NodeRef):
                                 "belong to multiple branches."
                             )
             for ref in refs:
-                self.pipeline._add_edge(self.node_id, ref.node_id, condition=selected)
+                self.pipeline._add_edge(self, ref.node_id, condition=selected)
 
         if isinstance(other, list):
             return _MultiRef(refs, self.pipeline)
@@ -1266,7 +1340,7 @@ def _build_union_node(
     node_id = pipeline._allocate_node_id(name, node_key)
     pipeline._add_node(node_id, "union", name, {"mode": mode})
     for ref in refs:
-        pipeline._add_edge(ref.node_id, node_id)
+        pipeline._add_edge(ref, node_id)
     return DatasetRef(node_id, pipeline)
 
 
@@ -1283,7 +1357,7 @@ def _add_partition_transform_node(
     config = {"function": _func_ref(fn)}
     node_id = upstream.pipeline._allocate_node_id(display_name, node_key)
     upstream.pipeline._add_node(node_id, node_type, display_name, config)
-    upstream.pipeline._add_edge(upstream.node_id, node_id)
+    upstream.pipeline._add_edge(upstream, node_id)
     return DatasetRef(node_id, upstream.pipeline)
 
 
@@ -1308,13 +1382,13 @@ class _MultiRef:
             with self.pipeline._transaction(other):
                 targets = [ref._resolve(item) for ref, item in pairs]
                 for (ref, _), target in zip(pairs, targets):
-                    self.pipeline._add_edge(ref.node_id, target.node_id)
+                    self.pipeline._add_edge(ref, target.node_id)
             return _MultiRef(targets, self.pipeline)
 
         with self.pipeline._transaction([other]):
             target = self.refs[0]._resolve(other)
             for ref in self.refs:
-                self.pipeline._add_edge(ref.node_id, target.node_id)
+                self.pipeline._add_edge(ref, target.node_id)
         return target
 
 
@@ -1383,19 +1457,29 @@ class _TaskWrapper:
         package: str = "auto",
         node_key: Optional[str] = None,
         interface: Optional[dict[str, Any]] = None,
+        outputs: Optional[tasknode.Outputs] = None,
+        node: str = "code",
     ) -> None:
+        if node not in ("code", "task"):
+            raise PipelineError(f"@task {name!r}: node must be 'code' or 'task', got {node!r}")
+        if outputs is not None and interface is not None:
+            raise PipelineError(
+                f"@task {name!r}: outputs is part of interface, so give one of them"
+            )
         self._func = func
         self._name = name
         self._pipeline = pipeline
         self._config = config
         self._package = package
+        self._outputs = None if outputs is None else tasknode.output_ports(outputs, name)
+        self._is_task_node = node == "task" or outputs is not None
         self._node_key = node_key
         # ADR-032 rollout step 3: an explicit interface= skips inference
         # entirely for the row schema. Parameter inference from keyword
         # defaults/annotations still runs independently either way -- see
         # _resolve_interface_and_parameters.
         self._interface_override = interface
-        self._inferred: "Optional[InferredInterface]" = None
+        self._inferred: "dict[tuple[str, ...] | None, InferredInterface]" = {}
         self.__wrapped__ = func
         self.__name__ = func.__name__
         # Cache of the node created by the zero-arg "auto-call" path (used
@@ -1406,14 +1490,16 @@ class _TaskWrapper:
         # populate or consult this cache.
         self._auto_ref: Optional[NodeRef] = None
 
-    def _inferred_interface(self) -> "InferredInterface":
+    def _inferred_interface(self, inputs: Optional[Iterable[str]] = None) -> "InferredInterface":
         """What the function's signature says, read once: a type that cannot be
-        mapped is warned about once, not for each use."""
+        mapped is warned about once, not for each use. *inputs* are the
+        arguments that get rows, when that is not only the first one."""
         from brokoli.interface_inference import infer_task_interface
 
-        if self._inferred is None:
-            self._inferred = infer_task_interface(self._func)
-        return copy.deepcopy(self._inferred)
+        key = None if inputs is None else tuple(inputs)
+        if key not in self._inferred:
+            self._inferred[key] = infer_task_interface(self._func, key)
+        return copy.deepcopy(self._inferred[key])
 
     def _resolve_interface_and_parameters(self) -> Optional[dict[str, Any]]:
         """Resolve this task's node interface (explicit override or
@@ -1478,18 +1564,161 @@ class _TaskWrapper:
             config["package"] = package_meta
         return config
 
+    def _bind(
+        self, inputs: tuple[NodeRef, ...], named: Mapping[str, NodeRef]
+    ) -> dict[str, NodeRef]:
+        """The node that goes to each argument of the function."""
+        kinds = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        arguments = inspect.signature(self._func).parameters
+        positional = [n for n, p in arguments.items() if p.kind != inspect.Parameter.KEYWORD_ONLY]
+        if len(inputs) > len(positional):
+            raise PipelineError(
+                f"Task {self._name!r} takes {len(positional)} inputs, and {len(inputs)} were given."
+            )
+        bound = dict(zip(positional, inputs))
+        for argument, ref in named.items():
+            if argument not in arguments or arguments[argument].kind not in kinds:
+                raise PipelineError(
+                    f"Task {self._name!r} has no argument {argument!r}. It has "
+                    f"{', '.join(arguments) or 'none'}."
+                )
+            if argument in bound:
+                raise PipelineError(f"Task {self._name!r} was given {argument!r} twice.")
+            if not isinstance(ref, NodeRef):
+                raise PipelineError(
+                    f"Task {self._name!r}: {argument!r} must be a step of the pipeline, got "
+                    f"{type(ref).__name__}. A value goes in as the default of the argument, or as "
+                    "a parameter of the run."
+                )
+            bound[argument] = ref
+        return bound
+
+    def _has_place_for(self, inputs: tuple[NodeRef, ...]) -> bool:
+        """Whether each of several *inputs* has an argument that needs it, as in
+        ``report(orders, refunds)``, or one of them is a value or a file. A code node calls the function with one
+        input and the parameters of the run, so it could not run that."""
+        if any(self._pipeline._value_of(ref) for ref in inputs):
+            return True  # a task gets the value, and a code node a row that has it
+        if len(inputs) < 2:
+            return False
+        parameters = self._inferred_interface().parameters
+        needed = [
+            n
+            for n, p in inspect.signature(self._func).parameters.items()
+            if p.default is p.empty
+            and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+            and parameters.get(n, {"type": {"kind": "array"}})["type"].get("kind") == "array"
+        ]
+        return len(needed) >= len(inputs)
+
+    def _task_node(
+        self,
+        inputs: tuple[NodeRef, ...],
+        named: Mapping[str, NodeRef],
+        node_key: Optional[str],
+        map: "Optional[Map]",
+    ) -> NodeRef:
+        """Register this task as a ``task`` node (see :mod:`brokoli.tasknode`)."""
+        bound = self._bind(inputs, named)
+        first = next(iter(inspect.signature(self._func).parameters), None)
+        # The rows of the first argument have the name that every step's input
+        # has, so that a server from before named ports runs such a task too.
+        ports = (
+            {first: tasknode.INPUT} if first and set(bound) <= {first} else {n: n for n in bound}
+        )
+        if map is not None and len(ports) != 1:
+            raise PipelineError(f"Task {self._name!r} is mapped, so it has one input: the item.")
+        if self._interface_override is not None:
+            interface = self._interface_override
+            if ports and not set(ports.values()) <= set(interface["inputs"]):
+                ports = {n: n for n in ports}
+        else:
+            values = {n: v for n, ref in bound.items() if (v := self._pipeline._value_of(ref))}
+            interface = tasknode.task_interface(self._func, ports, self._outputs, values)
+        outputs = list(interface["outputs"])
+        if outputs != [tasknode.RESULT] and (map is not None or self._pipeline._group_stack):
+            where = "mapped" if map is not None else "inside a group"
+            raise PipelineError(
+                f"Task {self._name!r} is {where} and names its outputs. A step that runs once for "
+                "each item has one result: name the outputs in a task after it."
+            )
+        missing = [
+            n
+            for n, p in inspect.signature(self._func).parameters.items()
+            if n not in ports
+            and p.default is inspect.Parameter.empty
+            and p.annotation is inspect.Parameter.empty
+            and p.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        ]
+        if missing:
+            raise PipelineError(
+                f"Task {self._name!r} has nothing for {', '.join(missing)}. Give it a step when "
+                "you call the task, a default, or a type, which makes it a parameter of the run."
+            )
+
+        parameters = self._inferred_interface(ports).parameters
+        bundle = tasknode.bundle_of(
+            self._func, self._name, self._package, interface, ports, parameters
+        )
+        config: dict[str, Any] = {
+            "task_bundle": {"digest": bundle.digest, "format": tasknode.FORMAT},
+            **self._config,
+        }
+        rows = [n for n, p in ports.items() if interface["inputs"][p]["value"]["kind"] == "dataset"]
+        if tasknode.takes_tables(self._func, rows):
+            config["input_as"] = "table"
+        map_refs = prepare_map(self._pipeline, config, map)
+        self._pipeline._validate_refs(list(bound.values()))
+        node_id = self._pipeline._allocate_node_id(
+            self._name, self._node_key if node_key is None else node_key
+        )
+        for name, declaration in parameters.items():
+            self._pipeline._merge_parameter(name, declaration)
+        self._pipeline._add_node(node_id, "task", self._name, config, interface=interface)
+        self._pipeline._attach_bundle(bundle)
+        for argument, source in bound.items():
+            port = ports[argument]
+            self._pipeline._add_edge(
+                source, node_id, to_port="" if port == tasknode.INPUT else port
+            )
+        for source in map_refs:
+            self._pipeline._add_edge(source, node_id)
+
+        if outputs == [tasknode.RESULT]:
+            return NodeRef(node_id, self._pipeline)
+        return OutputsRef(node_id, self._pipeline, outputs)
+
     def __call__(
-        self, *inputs: NodeRef, node_key: Optional[str] = None, map: "Optional[Map]" = None
+        self,
+        *inputs: NodeRef,
+        node_key: Optional[str] = None,
+        map: "Optional[Map]" = None,
+        **named: NodeRef,
     ) -> NodeRef:
         """Register this task as a node with edges from *inputs*.
+
+        A task with several arguments gets an input for each, in their order or
+        by name::
+
+            report(orders, returned=refunds)
 
         ``map=Map(over=...)`` runs the task once per row of ``over``
         (ADR-050): each run's ``rows`` holds that one row, and the node's
         output is every row's result combined. See :class:`brokoli.Map`.
         """
-        if not inputs and node_key is None and map is None and self._auto_ref is not None:
+        auto = not inputs and not named and node_key is None and map is None
+        if auto and self._auto_ref is not None:
             return self._auto_ref
         _validate_wrapper_inputs(self._pipeline, inputs)
+        if named and not self._is_task_node:
+            bound = self._bind(inputs, named)
+            if set(bound) == {next(iter(inspect.signature(self._func).parameters))}:
+                inputs, named = tuple(bound.values()), {}
+        if named or self._is_task_node or self._has_place_for(inputs):
+            ref = self._task_node(inputs, named, node_key, map)
+            if auto:
+                self._auto_ref = ref
+            return ref
 
         config = self._build_config()
         map_refs = prepare_map(self._pipeline, config, map)
@@ -1501,12 +1730,12 @@ class _TaskWrapper:
 
         for inp in inputs:
             if isinstance(inp, NodeRef):
-                self._pipeline._add_edge(inp.node_id, node_id)
+                self._pipeline._add_edge(inp, node_id)
         for ref_in in map_refs:
-            self._pipeline._add_edge(ref_in.node_id, node_id)
+            self._pipeline._add_edge(ref_in, node_id)
 
         ref = NodeRef(node_id, self._pipeline)
-        if not inputs and node_key is None and map is None:
+        if auto:
             self._auto_ref = ref
         return ref
 
@@ -1564,6 +1793,11 @@ class _TaskWrapper:
         """
         import warnings
 
+        if self._is_task_node:
+            raise PipelineError(
+                f"Task {self._name!r} is a task node, which expand() cannot make. Call it with "
+                "map=Map(over=...)."
+            )
         logical_node_key: Optional[str]
         if isinstance(node_key, NodeRef):
             kwargs["node_key"] = node_key
@@ -1619,7 +1853,7 @@ class _TaskWrapper:
             capabilities=["compute", "dynamic-expansion", "collection-output"],
         )
         for map_ref in map_refs:
-            self._pipeline._add_edge(map_ref.node_id, node_id)
+            self._pipeline._add_edge(map_ref, node_id)
 
         return CollectionRef(node_id, self._pipeline)
 
@@ -1663,12 +1897,12 @@ class _BranchRef(NodeRef):
             with self.pipeline._transaction(other):
                 refs = [self._resolve(item) for item in other]
                 for ref in refs:
-                    self.pipeline._add_edge(self.node_id, ref.node_id)
+                    self.pipeline._add_edge(self, ref.node_id)
                     self.pipeline._branches[self.node_id][self._branch].append(ref.node_id)
             return _MultiRef(refs, self.pipeline)
 
         ref = self._resolve(other)
-        self.pipeline._add_edge(self.node_id, ref.node_id)
+        self.pipeline._add_edge(self, ref.node_id)
         self.pipeline._branches[self.node_id][self._branch].append(ref.node_id)
         return ref
 
@@ -1758,7 +1992,7 @@ class _SinkWrapper:
         self._pipeline._add_node(node_id, "code", self._name, config, capabilities=["sink"])
         for inp in inputs:
             if isinstance(inp, NodeRef):
-                self._pipeline._add_edge(inp.node_id, node_id)
+                self._pipeline._add_edge(inp, node_id)
         ref = NodeRef(node_id, self._pipeline)
         if not inputs and node_key is None:
             self._auto_ref = ref
@@ -1805,7 +2039,7 @@ class _FilterWrapper:
         self._pipeline._add_node(node_id, "code", self._name, config)
         for inp in inputs:
             if isinstance(inp, NodeRef):
-                self._pipeline._add_edge(inp.node_id, node_id)
+                self._pipeline._add_edge(inp, node_id)
         ref = NodeRef(node_id, self._pipeline)
         if not inputs and node_key is None:
             self._auto_ref = ref
@@ -1850,7 +2084,7 @@ class _MapWrapper:
         self._pipeline._add_node(node_id, "code", self._name, config)
         for inp in inputs:
             if isinstance(inp, NodeRef):
-                self._pipeline._add_edge(inp.node_id, node_id)
+                self._pipeline._add_edge(inp, node_id)
         ref = NodeRef(node_id, self._pipeline)
         if not inputs and node_key is None:
             self._auto_ref = ref
@@ -1906,7 +2140,7 @@ class _ValidateWrapper:
         self._pipeline._add_node(node_id, "code", self._name, config)
         for inp in inputs:
             if isinstance(inp, NodeRef):
-                self._pipeline._add_edge(inp.node_id, node_id)
+                self._pipeline._add_edge(inp, node_id)
         ref = NodeRef(node_id, self._pipeline)
         if not inputs and node_key is None:
             self._auto_ref = ref
@@ -1968,7 +2202,7 @@ class _SensorWrapper:
         self._pipeline._add_node(node_id, "code", self._name, config)
         for inp in inputs:
             if isinstance(inp, NodeRef):
-                self._pipeline._add_edge(inp.node_id, node_id)
+                self._pipeline._add_edge(inp, node_id)
         ref = NodeRef(node_id, self._pipeline)
         if not inputs and node_key is None:
             self._auto_ref = ref
@@ -2186,7 +2420,7 @@ class Pipeline:
 
         # DAG state
         self._nodes: dict[str, dict[str, Any]] = {}
-        self._edges: list[tuple[str, str, bool | None]] = []
+        self._edges: list[_Edge] = []
         self._branches: dict[str, dict[str, list[str]]] = {}
         self._node_order: list[str] = []
         self._node_id_counters: dict[str, int] = {}
@@ -2357,7 +2591,7 @@ class Pipeline:
             )
         incoming = dict.fromkeys(members, 0)
         outgoing = dict.fromkeys(members, 0)
-        for from_id, to_id, _cond in self._edges:
+        for from_id, to_id, *_ in self._edges:
             if self._node_group.get(from_id) == gid and self._node_group.get(to_id) == gid:
                 outgoing[from_id] += 1
                 incoming[to_id] += 1
@@ -2379,7 +2613,7 @@ class Pipeline:
                 f"({names}). Converge the group's inner nodes to a single output."
             )
         for ref in over_refs:
-            self._add_edge(ref.node_id, gid)
+            self._add_edge(ref, gid)
 
     def _allocate_node_id(self, name: str, node_key: Optional[str] = None) -> str:
         """Allocate a deterministic logical node ID owned by this pipeline."""
@@ -2459,7 +2693,10 @@ class Pipeline:
             self._node_group[node_id] = self._group_stack[-1]
         _record_node_site(node_id)
 
-    def _add_edge(self, from_id: str, to_id: str, condition: bool | None = None) -> None:
+    def _add_edge(
+        self, source: NodeRef, to_id: str, condition: bool | None = None, to_port: str = ""
+    ) -> None:
+        from_id = source.node_id
         if from_id not in self._nodes or to_id not in self._nodes:
             raise PipelineError("Nodes from different pipelines cannot be connected.")
         # An edge must stay within one scope: both endpoints in the same group,
@@ -2477,15 +2714,57 @@ class Pipeline:
             )
         if condition is not None and type(condition) is not bool:
             raise PipelineError("Edge condition must be true, false, or omitted.")
-        for existing_from, existing_to, existing_condition in self._edges:
-            if existing_from != from_id or existing_to != to_id:
+        edge = _Edge(from_id, to_id, condition, source.port, to_port)
+        for existing in self._edges:
+            if existing.from_id != from_id or existing.to_id != to_id:
                 continue
-            if existing_condition == condition:
+            if existing == edge:
                 return
+            if existing.condition != condition:
+                raise PipelineError(
+                    f"Edge {from_id!r} -> {to_id!r} cannot belong to multiple branches."
+                )
+        self._check_ports(edge)
+        self._edges.append(edge)
+
+    def _check_ports(self, edge: _Edge) -> None:
+        """Refuse an edge that leaves open which output or input it is of."""
+        outputs = self._task_ports(edge.from_id, "outputs")
+        if outputs and (edge.from_port or tasknode.RESULT) not in outputs:
             raise PipelineError(
-                f"Edge {from_id!r} -> {to_id!r} cannot belong to multiple branches."
+                f"Node {edge.from_id!r} has the outputs {', '.join(outputs)}. Say which one goes to "
+                f"{edge.to_id!r}, such as {edge.from_id}[{next(iter(outputs))!r}]."
             )
-        self._edges.append((from_id, to_id, condition))
+        inputs = self._task_ports(edge.to_id, "inputs")
+        if inputs is None:
+            return
+        port = edge.to_port or tasknode.INPUT
+        if port not in inputs:
+            raise PipelineError(
+                f"Node {edge.to_id!r} has "
+                + (f"the inputs {', '.join(inputs)}" if inputs else "no input")
+                + ". Give them by name when you call the task."
+            )
+        if "map" not in self._nodes[edge.to_id]["config"] and any(
+            e.to_id == edge.to_id and (e.to_port or tasknode.INPUT) == port for e in self._edges
+        ):
+            raise PipelineError(
+                f"Two nodes go into the input {port!r} of {edge.to_id!r}, which takes one. Use "
+                "union(...) to make one of them, or a task with an argument for each."
+            )
+
+    def _value_of(self, ref: Any) -> Optional[dict[str, Any]]:
+        """What *ref* stands for, if that is one value or a file of a task."""
+        if not isinstance(ref, NodeRef) or ref.node_id not in self._nodes:
+            return None
+        ports = self._task_ports(ref.node_id, "outputs") or {}
+        value = ports.get(ref.port or tasknode.RESULT, {}).get("value", {})
+        return value if value.get("kind") in ("scalar", "artifact") else None
+
+    def _task_ports(self, node_id: str, group: str) -> Optional[dict[str, Any]]:
+        """The ports that a ``task`` node declares, or None for another node."""
+        node = self._nodes[node_id]
+        return node["interface"][group] if node["type"] == "task" else None
 
     # -- Serialization -----------------------------------------------------
 
@@ -2504,13 +2783,6 @@ class Pipeline:
             if gid is not None:
                 members_by_group.setdefault(gid, []).append(nid)
 
-        def _edge_dict(from_id: str, to_id: str, condition: bool | None) -> dict[str, Any]:
-            return {
-                "from": from_id,
-                "to": to_id,
-                **({} if condition is None else {"condition": condition}),
-            }
-
         def _serialize(nid: str) -> dict[str, Any]:
             node = self._nodes[nid]
             node_data: dict[str, Any] = {
@@ -2528,9 +2800,10 @@ class Pipeline:
                 node_data["collect"] = self._group_collect.get(nid, "union")
                 node_data["nodes"] = [_serialize(c) for c in members_by_group.get(nid, [])]
                 node_data["edges"] = [
-                    _edge_dict(f, t, c)
-                    for f, t, c in self._edges
-                    if self._node_group.get(f) == nid and self._node_group.get(t) == nid
+                    edge.to_json()
+                    for edge in self._edges
+                    if self._node_group.get(edge.from_id) == nid
+                    and self._node_group.get(edge.to_id) == nid
                 ]
             return node_data
 
@@ -2554,14 +2827,15 @@ class Pipeline:
                 else TASK_INTERFACE_IR_VERSION
                 if uses_task_interfaces
                 else CONDITIONAL_ROUTING_IR_VERSION
-                if any(condition is not None for _, _, condition in self._edges)
+                if any(edge.condition is not None for edge in self._edges)
                 else IR_VERSION
             ),
             "nodes": nodes,
             "edges": [
-                _edge_dict(from_id, to_id, condition)
-                for from_id, to_id, condition in self._edges
-                if self._node_group.get(from_id) is None and self._node_group.get(to_id) is None
+                edge.to_json()
+                for edge in self._edges
+                if self._node_group.get(edge.from_id) is None
+                and self._node_group.get(edge.to_id) is None
             ],
             "tags": self.tags,
             "depends_on": self.depends_on,
@@ -2657,19 +2931,19 @@ class Pipeline:
     def _condition_inputs(self, node_id: str) -> int:
         """The inputs of a condition. The first node of a group reads the item,
         and no edge says so."""
-        incoming = sum(1 for _, to_id, _ in self._edges if to_id == node_id)
+        incoming = sum(1 for _, to_id, *_ in self._edges if to_id == node_id)
         return 1 if incoming == 0 and node_id in self._node_group else incoming
 
     def _validate_conditional_routing(self) -> None:
         conditional_sources = {
-            from_id for from_id, _, condition in self._edges if condition is not None
+            from_id for from_id, _, condition, *_ in self._edges if condition is not None
         }
         if not conditional_sources:
             return
 
         adjacency: dict[str, list[str]] = {node_id: [] for node_id in self._nodes}
         reverse_adjacency: dict[str, list[str]] = {node_id: [] for node_id in self._nodes}
-        for from_id, to_id, _ in self._edges:
+        for from_id, to_id, *_ in self._edges:
             adjacency.setdefault(from_id, []).append(to_id)
             reverse_adjacency.setdefault(to_id, []).append(from_id)
 
@@ -2704,7 +2978,7 @@ class Pipeline:
                     )
                 ancestors.extend(reverse_adjacency.get(node_id, ()))
 
-            for from_id, to_id, condition in self._edges:
+            for from_id, to_id, condition, *_ in self._edges:
                 if from_id == source_id and condition is None:
                     raise PipelineError(
                         f"Condition node edge {source_id!r} -> {to_id!r} "
@@ -2758,7 +3032,7 @@ class Pipeline:
         # Build adjacency and in-degree maps.
         in_degree: dict[str, int] = {nid: 0 for nid in self._nodes}
         adj: dict[str, list[str]] = {nid: [] for nid in self._nodes}
-        for from_id, to_id, _ in self._edges:
+        for from_id, to_id, *_ in self._edges:
             if from_id not in adj or to_id not in in_degree:
                 continue
             adj[from_id].append(to_id)

@@ -443,6 +443,7 @@ class _CorruptBundle:
 
     def __init__(self, bundle):
         self.digest = bundle.digest
+        self.upload_path = bundle.upload_path
         corrupt = bytearray(bundle.archive)
         corrupt[len(corrupt) // 2] ^= 0xFF
         self.archive = bytes(corrupt)

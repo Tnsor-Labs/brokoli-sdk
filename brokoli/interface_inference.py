@@ -26,6 +26,7 @@ import decimal
 import inspect
 import typing
 import warnings
+from collections.abc import Collection
 from typing import Any, Callable, Optional
 
 from brokoli.typed_values import typed_value
@@ -45,7 +46,9 @@ class InferredInterface(typing.NamedTuple):
     parameters: dict
 
 
-_SCALAR_KINDS = {
+INTERFACE_CONTRACT = "brokoli.task-interface/v1"
+
+SCALAR_KINDS = {
     int: "int64",
     float: "float64",
     str: "string",
@@ -74,7 +77,7 @@ def _is_typeddict(cls: Any) -> bool:
     return isinstance(cls, type) and hasattr(cls, "__annotations__") and hasattr(cls, "__total__")
 
 
-def _map_type(annotation: Any, context: str) -> Optional[dict]:
+def portable_type(annotation: Any, context: str) -> Optional[dict]:
     """Map one Python type annotation to a BPTD type descriptor, or
     ``None`` if it cannot be honestly proven (section 8 rule 2)."""
     if annotation is inspect.Signature.empty or annotation is None or annotation is type(None):
@@ -99,7 +102,7 @@ def _map_type(annotation: Any, context: str) -> Optional[dict]:
             # layer cannot invent from a bare typing.Union.
             _warn_unmappable(context, annotation)
             return None
-        mapped = _map_type(args[0], context)
+        mapped = portable_type(args[0], context)
         if mapped is None:
             return None
         if nullable:
@@ -115,7 +118,7 @@ def _map_type(annotation: Any, context: str) -> Optional[dict]:
 
     if origin in (list, typing.List):
         (item_annotation,) = typing.get_args(annotation) or (inspect.Signature.empty,)
-        item_type = _map_type(item_annotation, f"{context} item")
+        item_type = portable_type(item_annotation, f"{context} item")
         if item_type is None:
             _warn_unmappable(context, annotation)
             return None
@@ -124,14 +127,14 @@ def _map_type(annotation: Any, context: str) -> Optional[dict]:
     if origin in (dict, typing.Dict):
         dict_args = typing.get_args(annotation)
         if len(dict_args) == 2 and dict_args[0] is str:
-            value_type = _map_type(dict_args[1], f"{context} value")
+            value_type = portable_type(dict_args[1], f"{context} value")
             if value_type is not None:
                 return {"kind": "map", "keys": "string", "values": value_type}
         _warn_unmappable(context, annotation)
         return None
 
-    if annotation in _SCALAR_KINDS:
-        return {"kind": _SCALAR_KINDS[annotation]}
+    if annotation in SCALAR_KINDS:
+        return {"kind": SCALAR_KINDS[annotation]}
 
     if dataclasses.is_dataclass(annotation):
         return _map_record(annotation, context)
@@ -157,7 +160,7 @@ def _map_record(cls: Any, context: str) -> Optional[dict]:
             _warn_unmappable(context, cls)
             return None
         for f in dataclasses.fields(cls):
-            field_type = _map_type(hints.get(f.name, f.type), f"{context}.{f.name}")
+            field_type = portable_type(hints.get(f.name, f.type), f"{context}.{f.name}")
             if field_type is None:
                 return None
             required = f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING  # type: ignore[misc]
@@ -170,7 +173,7 @@ def _map_record(cls: Any, context: str) -> Optional[dict]:
             return None
         required_keys = getattr(cls, "__required_keys__", frozenset(hints))
         for field_name, field_annotation in hints.items():
-            field_type = _map_type(field_annotation, f"{context}.{field_name}")
+            field_type = portable_type(field_annotation, f"{context}.{field_name}")
             if field_type is None:
                 return None
             fields.append(
@@ -184,14 +187,14 @@ def _map_record(cls: Any, context: str) -> Optional[dict]:
     return {"kind": "record", "fields": fields, "additional_fields": False}
 
 
-def _dataset_port(annotation: Any, context: str) -> Optional[dict]:
+def dataset_port(annotation: Any, context: str) -> Optional[dict]:
     """Map a row-collection annotation (``list[Row]``) to a dataset value
     contract, or ``None`` if the row type itself isn't provable."""
     origin = typing.get_origin(annotation)
     if origin not in (list, typing.List):
         return None
     (row_annotation,) = typing.get_args(annotation) or (inspect.Signature.empty,)
-    row_type = _map_type(row_annotation, context)
+    row_type = portable_type(row_annotation, context)
     if row_type is None or row_type.get("kind") != "record":
         return None
     return {"kind": "dataset", "row": row_type}
@@ -207,22 +210,21 @@ class _AnyOfArrow:
 _ARROW_NAMES = ("pa", "pyarrow")
 
 
-def takes_table(func: Callable) -> bool:
+def takes_table(func: Callable, argument: Optional[str] = None) -> bool:
     """Whether *func* asks for its rows as one table, with ``pyarrow.Table`` as
-    the annotation of its first parameter.
+    the annotation of its first parameter, or of *argument*.
 
     The annotation is compared by name, so pyarrow need not be installed where
     the pipeline is deployed from: it may be imported under ``TYPE_CHECKING``,
     or the annotation may be a string.
     """
-    params = [
-        p
-        for p in inspect.signature(func).parameters.values()
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    if not params:
+    params = inspect.signature(func).parameters
+    if argument is None:
+        positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        argument = next((name for name, p in params.items() if p.kind in positional), None)
+    if argument is None:
         return False
-    annotation = params[0].annotation
+    annotation = params[argument].annotation
     if isinstance(annotation, str):
         names = getattr(func, "__globals__", {})
         module, _, name = annotation.strip("\"' ").rpartition(".")
@@ -244,26 +246,36 @@ def _resolved(names: dict, module: str, name: str) -> Any:
     return value
 
 
-def infer_task_interface(func: Callable) -> InferredInterface:
+def resolved_hints(func: Callable) -> dict[str, Any]:
+    """The annotations of *func*, or none when one of them has no meaning
+    here, such as a forward reference."""
+    names = getattr(func, "__globals__", {})
+    arrow = {name: _AnyOfArrow() for name in _ARROW_NAMES if name not in names}
+    try:
+        return typing.get_type_hints(func, localns={**names, **arrow})
+    except NameError:
+        warnings.warn(
+            f"brokoli: could not resolve type hints for {func.__qualname__} "
+            "(unresolvable forward reference); inferring nothing.",
+            stacklevel=3,
+        )
+        return {}
+
+
+def infer_task_interface(
+    func: Callable, inputs: Optional[Collection[str]] = None
+) -> InferredInterface:
     """Infer a node interface and pipeline parameters from *func*'s
     signature -- the conventional ``@task`` shape ``def f(rows, **kwargs)
     -> ...``. Resolves annotations via ``typing.get_type_hints`` without
     importing anything beyond what *func*'s own module already imported
     (ADR-032 section 8 rule 7); an unresolvable forward reference is
     treated the same as no annotation, not an error.
-    """
-    names = getattr(func, "__globals__", {})
-    arrow = {name: _AnyOfArrow() for name in _ARROW_NAMES if name not in names}
-    try:
-        hints = typing.get_type_hints(func, localns={**names, **arrow})
-    except NameError:
-        warnings.warn(
-            f"brokoli: could not resolve type hints for {func.__qualname__} "
-            "(unresolvable forward reference); inferring nothing.",
-            stacklevel=2,
-        )
-        hints = {}
 
+    *inputs* names the arguments that get rows; the others may be parameters.
+    Without it that is the first one.
+    """
+    hints = resolved_hints(func)
     sig = inspect.signature(func)
     params = [
         p
@@ -274,16 +286,16 @@ def infer_task_interface(func: Callable) -> InferredInterface:
     input_port = None
     if params:
         rows_annotation = hints.get(params[0].name, inspect.Signature.empty)
-        input_port = _dataset_port(rows_annotation, f"{func.__qualname__}({params[0].name})")
+        input_port = dataset_port(rows_annotation, f"{func.__qualname__}({params[0].name})")
 
     output_port = None
     return_annotation = hints.get("return", inspect.Signature.empty)
-    output_port = _dataset_port(return_annotation, f"{func.__qualname__} return")
+    output_port = dataset_port(return_annotation, f"{func.__qualname__} return")
 
     node_interface = None
     if input_port is not None or output_port is not None:
         node_interface = {
-            "contract": "brokoli.task-interface/v1",
+            "contract": INTERFACE_CONTRACT,
             "inputs": {
                 "input": {
                     "value": input_port or {"kind": "dataset", "row": {"kind": "unknown"}},
@@ -297,11 +309,15 @@ def infer_task_interface(func: Callable) -> InferredInterface:
         }
 
     parameters: dict = {}
-    for param in params[1:]:
+    if inputs is None:
+        inputs = [param.name for param in params[:1]]
+    for param in params:
+        if param.name in inputs:
+            continue
         annotation = hints.get(param.name, inspect.Signature.empty)
         if annotation is inspect.Signature.empty:
             continue
-        param_type = _map_type(annotation, f"{func.__qualname__}({param.name})")
+        param_type = portable_type(annotation, f"{func.__qualname__}({param.name})")
         if param_type is None:
             continue
         if param.default is inspect.Parameter.empty:

@@ -14,6 +14,7 @@ import pytest
 
 from brokoli import Pipeline, join, notify, sink_file, source_db, source_file
 from brokoli.exceptions import PipelineError
+from brokoli.pipeline import _Edge
 from brokoli.validation import validate_pipeline
 
 
@@ -30,9 +31,8 @@ class TestCycleDetection:
             a >> b
             b >> c
             # Close the loop behind the operator API's back, as a legacy
-            # or hand-mutated graph could. Internal edges are
-            # (from, to, condition) tuples.
-            p._edges.append((c.node_id, b.node_id, None))
+            # or hand-mutated graph could.
+            p._edges.append(_Edge(c.node_id, b.node_id))
         errs = " ".join(_errors(p))
         assert "cycle" in errs
         assert b.node_id in errs and c.node_id in errs

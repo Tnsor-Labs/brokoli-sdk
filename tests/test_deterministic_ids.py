@@ -423,7 +423,7 @@ def test_multiref_fanin_rolls_back_earlier_edge_on_later_conflict():
         second = source_db("Second")
         target = code("Target")
         grouped = parallel(first, second)
-        pipeline._add_edge(second.node_id, target.node_id, condition=True)
+        pipeline._add_edge(second, target.node_id, condition=True)
 
         before = _graph_state(pipeline)
         with pytest.raises(PipelineError, match="multiple branches"):

@@ -906,7 +906,7 @@ class TestNewNodeTypes:
                     >> sink_file("Load", path="/out.csv")
                 )
         # The refused branch left no condition edge behind.
-        assert not any(cond is not None for _, _, cond in p._edges)
+        assert not any(cond is not None for _, _, cond, *_ in p._edges)
 
         # otherwise() shares _route, so one guard covers both.
         with Pipeline("conditional"):
@@ -957,7 +957,7 @@ class TestNewNodeTypes:
             shaped >> final
             fallback >> final
 
-        edges = {(f, t): c for f, t, c in p._edges}
+        edges = {(f, t): c for f, t, c, *_ in p._edges}
         assert edges[(gate.node_id, shaped.node_id)] is True
         assert edges[(gate.node_id, fallback.node_id)] is False
         assert (shaped.node_id, final.node_id) in edges
@@ -989,7 +989,7 @@ class TestNewNodeTypes:
                 gate.otherwise([])
 
         assert not any(
-            from_id == gate.node_id and to_id == untouched.node_id for from_id, to_id, _ in p._edges
+            from_id == gate.node_id and to_id == untouched.node_id for from_id, to_id, *_ in p._edges
         )
 
     def test_condition_branch_rollback_removes_lazy_nodes(self):

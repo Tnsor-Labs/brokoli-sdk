@@ -340,7 +340,7 @@ class Client:
         same content by definition.
         """
         self._ensure_login()
-        url = f"{self.server}/api/task-bundles/{bundle.digest}"
+        url = f"{self.server}{bundle.upload_path}"
         headers = {"Content-Type": "application/gzip"}
         header = self._auth_header()
         if header:

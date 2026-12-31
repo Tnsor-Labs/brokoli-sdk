@@ -323,12 +323,9 @@ def required_execution_features(payload: dict[str, Any]) -> set[str]:
                 continue
             if "condition" in edge:
                 required.add("conditional-routing")
-            # ADR-032 named ports. No released server advertises
-            # task-ports-v1 yet, so this gate refuses every port-carrying
-            # deploy -- deliberately. The alternative is worse: a server that
-            # doesn't understand from_port/to_port drops them and silently
-            # routes the edge as if it were unported, which is a wrong
-            # pipeline rather than a refused one.
+            # ADR-032 named ports. A server that does not know them drops
+            # from_port/to_port and routes the edge as if it had none: a
+            # wrong pipeline rather than a refused one.
             if edge.get("from_port") or edge.get("to_port"):
                 required.add("task-ports-v1")
         for node in nodes or []:

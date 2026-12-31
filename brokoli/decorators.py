@@ -29,6 +29,7 @@ from brokoli.pipeline import (
     _ValidateWrapper,
 )
 from brokoli.sentinel import UNSET
+from brokoli.tasknode import Outputs
 
 
 # ---------------------------------------------------------------------------
@@ -48,8 +49,10 @@ def task(
     package: str = "auto",
     node_key: Optional[str] = None,
     interface: Optional[dict] = None,
+    outputs: Optional[Outputs] = None,
+    node: str = "code",
 ) -> _TaskWrapper | Callable:
-    """Wrap a Python function as a code node for general data processing.
+    """Wrap a Python function as a step for general data processing.
 
     The decorated function receives ``rows`` (list of dicts) and should return
     a list of dicts, a :class:`TaskResult`, a DataFrame of pandas or polars, or a
@@ -81,6 +84,36 @@ def task(
 
     That needs ``pyarrow`` where the task runs, and a server that advertises
     the ``task-tables-v1`` execution feature.
+
+    A task may return **several outputs**, and take several inputs. Name the
+    outputs, and return a dict with a value for each::
+
+        @task(outputs=["orders", "refunds"])
+        def split(rows):
+            return {
+                "orders": [r for r in rows if r["amount"] >= 0],
+                "refunds": [r for r in rows if r["amount"] < 0],
+            }
+
+        @task
+        def report(paid, returned):
+            return [{"paid": len(paid), "returned": len(returned)}]
+
+        parts = split(payments)
+        parts["refunds"] >> sink_db(conn_id="wh", table="refunds")
+        report(paid=parts["orders"], returned=parts["refunds"])
+
+    ``outputs`` may also be a dict with a type for each name: ``list[Row]``
+    for rows, ``bytes`` for a file, ``int``, ``str`` and the like for one
+    value. The task may leave out, or return ``None`` for, an output whose type is
+    ``Optional[...]``. That needs a server that advertises the
+    ``task-ports-v1`` execution feature.
+
+    Such a task is deployed as a ``task`` node, which runs in a process of
+    its own and whose interface the server checks on both sides.
+    ``node="task"`` does that for any task. The function gets its inputs and
+    parameters as usual, but not the names that the server gives to the
+    script of a ``code`` node, such as ``emit``.
 
     By default (``package="auto"``), a task's deployed source is more than
     just the isolated function body: any module-level constant or
@@ -194,6 +227,8 @@ def task(
             package=package,
             node_key=node_key,
             interface=interface,
+            outputs=outputs,
+            node=node,
         )
 
     if callable(name_or_func):

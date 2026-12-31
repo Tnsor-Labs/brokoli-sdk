@@ -403,7 +403,7 @@ class TestValidateCondition:
 
             nid = _make_id("cond")
             p._add_node(nid, "condition", "Check", {"expression": "row_count > 0"})
-            p._add_edge(src.node_id, nid)
+            p._add_edge(src, nid)
         vr = validate_pipeline(p)
         assert vr.valid
 

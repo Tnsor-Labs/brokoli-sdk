@@ -246,7 +246,7 @@ def _upload_task_bundles(
             if bundle.digest in seen:
                 continue
             seen.add(bundle.digest)
-            url = f"{server}/api/task-bundles/{bundle.digest}"
+            url = f"{server}{bundle.upload_path}"
             req = urllib.request.Request(
                 url,
                 data=bundle.archive,
